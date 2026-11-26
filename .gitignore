@@ -1,0 +1,11 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.DS_Store
+.verifier/
+*.vsix
+coverage/
+.turbo/
+.env
+.env.*
+!.env.example

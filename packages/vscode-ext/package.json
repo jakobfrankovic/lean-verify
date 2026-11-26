@@ -1,0 +1,128 @@
+{
+  "name": "@lean-verify/vscode-ext",
+  "displayName": "Lean Verify",
+  "description": "Language-agnostic Lean 4 verification for VS Code (MFO extraction + agent tools)",
+  "version": "0.1.0",
+  "publisher": "lean-verify",
+  "engines": {
+    "vscode": "^1.90.0",
+    "node": ">=20"
+  },
+  "categories": ["Other", "Linters"],
+  "activationEvents": [
+    "onStartupFinished",
+    "onCommand:verifier.inspectMathIr",
+    "onCommand:verifier.installAgentTool",
+    "onCommand:verifier.uninstallAgentTool"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "verifier.inspectMathIr",
+        "title": "Verifier: Inspect Math IR"
+      },
+      {
+        "command": "verifier.installAgentTool",
+        "title": "Verifier: Install Local Agent Tool"
+      },
+      {
+        "command": "verifier.uninstallAgentTool",
+        "title": "Verifier: Uninstall Local Agent Tool"
+      }
+    ],
+    "languageModelTools": [
+      {
+        "name": "verifier_extract_lean_anchor",
+        "tags": ["leanAnchor", "verification"],
+        "toolReferenceName": "leanAnchor",
+        "displayName": "Extract Lean Anchor",
+        "modelDescription": "Extract MFO and immutable Anchor.lean for a callable unit.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "required": ["file"],
+          "properties": {
+            "file": { "type": "string" },
+            "symbol": { "type": "string" },
+            "line": { "type": "integer" }
+          }
+        }
+      },
+      {
+        "name": "verifier_check_lean_proof",
+        "tags": ["verification"],
+        "toolReferenceName": "checkLeanProof",
+        "displayName": "Check Lean Proof",
+        "modelDescription": "Kernel-check Proof.lean against a pinned anchorId.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "required": ["anchorId", "proofSource"],
+          "properties": {
+            "anchorId": { "type": "string" },
+            "proofSource": { "type": "string" }
+          }
+        }
+      },
+      {
+        "name": "verifier_verify_unit",
+        "tags": ["verifyUnit", "verification"],
+        "toolReferenceName": "verifyUnit",
+        "displayName": "Verify Unit",
+        "modelDescription": "One-shot MFO → CLI-LLM → Lean 4 verification.",
+        "canBeReferencedInPrompt": true,
+        "inputSchema": {
+          "type": "object",
+          "required": ["file"],
+          "properties": {
+            "file": { "type": "string" },
+            "symbol": { "type": "string" },
+            "line": { "type": "integer" },
+            "spec": { "type": "string" }
+          }
+        }
+      }
+    ],
+    "configuration": {
+      "title": "Lean Verify",
+      "properties": {
+        "verifier.llm.provider": {
+          "type": "string",
+          "default": "cursor-agent",
+          "enum": [
+            "cursor-agent",
+            "claude-code",
+            "codex",
+            "gemini",
+            "ollama",
+            "llm",
+            "custom"
+          ],
+          "description": "CLI LLM provider for Mode A verify_unit synthesis."
+        },
+        "verifier.llm.modelOverride": {
+          "type": "string",
+          "default": "",
+          "description": "Optional model override; empty inherits the user's CLI default."
+        },
+        "verifier.llm.timeoutMs": {
+          "type": "number",
+          "default": 60000,
+          "description": "Per-call CLI LLM timeout in milliseconds."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@lean-verify/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.90.0"
+  }
+}
