@@ -1,0 +1,95 @@
+/**
+ * Agent tool payload & goal-feedback interfaces.
+ * Spec: local-agent-tool-architecture.md §4.1
+ */
+
+import type { SoundnessEnvelope, SourceSpan, SymbolId } from "../extraction/mathIr.js";
+import type { KernelCheckOutcome } from "../lean/kernelVerifier.js";
+
+export type ObligationKind = "frame" | "noUnhandledExn" | "termination" | "contract";
+
+export interface UnitSelector {
+  readonly file: string;
+  readonly symbol?: string;
+  readonly line?: number;
+}
+
+export interface ExtractAnchorInput extends UnitSelector {
+  readonly obligations?: readonly ObligationKind[];
+  readonly formalSpec?: { readonly pre?: string; readonly post: string };
+}
+
+export interface ExtractAnchorOutput {
+  readonly anchorId: string;
+  readonly symbolId: SymbolId;
+  readonly lspEnriched: boolean;
+  readonly soundness: SoundnessEnvelope;
+  readonly mfoSummary: {
+    readonly inputs: readonly string[];
+    readonly reads: readonly string[];
+    readonly writes: readonly string[];
+    readonly loopIds: readonly string[];
+    readonly clauseIds: readonly string[];
+  };
+  readonly anchorSource: string;
+  readonly expectedTheorems: readonly { readonly name: string; readonly signature: string }[];
+}
+
+export interface CheckProofInput {
+  readonly anchorId: string;
+  readonly proofSource: string;
+}
+
+export interface LeanUnsolvedGoal {
+  readonly theoremName?: string;
+  readonly line: number;
+  readonly column: number;
+  readonly goalState: string;
+  readonly mfoSpanKey?: string;
+  readonly mappedSourceSpan?: SourceSpan;
+}
+
+export interface CheckProofOutput {
+  readonly status: "Verified" | "SoundnessLimited" | "IncompleteOrRefuted" | "PolicyRejected";
+  readonly anchorId: string;
+  readonly cacheHit: boolean;
+  readonly kernel: KernelCheckOutcome;
+  readonly unsolvedGoals: readonly LeanUnsolvedGoal[];
+  readonly summaryExported: boolean;
+}
+
+export interface VerifyUnitInput extends UnitSelector {
+  readonly spec?: string;
+  readonly obligations?: readonly ObligationKind[];
+  readonly maxRepairRounds?: number;
+}
+
+export interface VerifyUnitOutput extends CheckProofOutput {
+  readonly roundsUsed: number;
+  readonly synthesizedProofSource?: string;
+}
+
+/** Deterministic CLI / MCP exit codes (local-agent-tool-architecture.md §3.2). */
+export const ExitCode = {
+  Verified: 0,
+  SoundnessLimited: 2,
+  IncompleteOrRefuted: 10,
+  InputOrExtractionError: 11,
+  SecurityOrPolicyViolation: 12,
+} as const;
+
+export type ExitCodeValue = (typeof ExitCode)[keyof typeof ExitCode];
+
+export function exitCodeForStatus(status: CheckProofOutput["status"]): ExitCodeValue {
+  switch (status) {
+    case "Verified":
+      return ExitCode.Verified;
+    case "SoundnessLimited":
+      return ExitCode.SoundnessLimited;
+    case "PolicyRejected":
+      return ExitCode.SecurityOrPolicyViolation;
+    case "IncompleteOrRefuted":
+    default:
+      return ExitCode.IncompleteOrRefuted;
+  }
+}
