@@ -136,6 +136,9 @@ describe("optional JEV description check", () => {
         [
           "anchorId",
           "cacheHit",
+          "descriptionFilePath",
+          "descriptionFunctionName",
+          "descriptionRunId",
           "kernel",
           "provedDescription",
           "status",
@@ -143,6 +146,8 @@ describe("optional JEV description check", () => {
           "unsolvedGoals",
         ].sort()
       );
+      expect(result.jevCheck).toBeUndefined();
+      expect(result.descriptionFilePath).toBeTruthy();
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }

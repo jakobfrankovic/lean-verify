@@ -55,6 +55,8 @@ Verification modes (default: current):
 
 After Lean accepts a proof, the proved description is always shown, even when JEV is off.
 The description comes from accepted Check.lean obligations and the axiom audit.
+After Lean returns, the proved description (and the wanted description when supplied) is saved as markdown under .verifier/descriptions/.
+The CLI prints that path. The saved file is not a Verified result.
 
 Optional JEV match (default off):
   --jev                 When on, JEV scores whether descriptions match. A JEV score is never a Verified result.
@@ -126,6 +128,12 @@ function resolveCliProofMode(args: string[]): ProofModeConfig {
 
 function emitHumanResult(result: CheckProofOutput): void {
   process.stdout.write(`${result.status}\n`);
+  if (result.descriptionFilePath) {
+    process.stdout.write(`Saved descriptions: ${result.descriptionFilePath}\n`);
+    process.stdout.write(
+      "The saved description file is not a Verified result. Lean remains the only source of that status.\n"
+    );
+  }
   if (result.provedDescription) {
     process.stdout.write(
       "\nProved description (from accepted Check.lean obligations and the axiom audit; not a substitute for the kernel verdict):\n"
@@ -301,7 +309,15 @@ async function main(argv: string[]): Promise<void> {
         }
         proofSource = readFileSync(proofFile, "utf8");
       }
-      const checked = await checkLeanProof({ anchorId, proofSource }, deps);
+      const checked = await checkLeanProof(
+        {
+          anchorId,
+          proofSource,
+          verificationMode: proofMode.mode,
+          wantedDescription: proofMode.wantedDescription,
+        },
+        deps
+      );
       const result = await applyProofModesToCheck(
         checked,
         {

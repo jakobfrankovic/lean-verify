@@ -12,6 +12,7 @@ import { HttpJevClient, JevUnreachableError } from "../jev/jevClient.js";
 import { isAcceptedKernelStatus } from "../jev/runDescriptionCheck.js";
 import type { JevCheckConfig, JevClient } from "../jev/types.js";
 import type { CliLlmProvider } from "../llm/cliLlmProvider.js";
+import { persistProofDescriptions } from "../descriptions/persist.js";
 import { proofModeConfigFromEnv, wantedDescriptionOrUndefined } from "./config.js";
 import { LocalWantedMatchClient, jevWantedMatchClient } from "./match.js";
 import { LlmSourceRewriter, sliceSourceSpan } from "./sourceRewrite.js";
@@ -145,6 +146,32 @@ async function scoreComparison(input: {
   };
 }
 
+function rewriteSavedDescriptionFile(
+  result: CheckProofOutput,
+  wantedDescription: string | undefined,
+  deps: ProofModeDeps
+): CheckProofOutput {
+  if (!result.descriptionFilePath || !result.descriptionRunId || !result.descriptionFunctionName) {
+    return result;
+  }
+  try {
+    persistProofDescriptions({
+      workspaceRoot: deps.workspaceRoot ?? process.cwd(),
+      functionName: result.descriptionFunctionName,
+      runId: result.descriptionRunId,
+      kernelStatus: result.status,
+      provedDescription: result.provedDescription,
+      wantedDescription:
+        wantedDescriptionOrUndefined(wantedDescription) ??
+        wantedDescriptionOrUndefined(result.proofMode?.comparison?.wantedDescription) ??
+        wantedDescriptionOrUndefined(deps.proofMode?.wantedDescription),
+    });
+  } catch {
+    // Saving descriptions is best-effort and never changes the kernel status.
+  }
+  return result;
+}
+
 export async function applyProofModesToCheck(
   result: CheckProofOutput,
   input: {
@@ -154,7 +181,15 @@ export async function applyProofModesToCheck(
   deps: ProofModeDeps
 ): Promise<CheckProofOutput> {
   const config = resolveModeConfig(input, deps);
+  const withMode = await applyProofModesToCheckInner(result, config, deps);
+  return rewriteSavedDescriptionFile(withMode, config.wantedDescription, deps);
+}
 
+async function applyProofModesToCheckInner(
+  result: CheckProofOutput,
+  config: ProofModeConfig,
+  deps: ProofModeDeps
+): Promise<CheckProofOutput> {
   if (config.mode === "current") {
     return { ...result, proofMode: currentOutcome({ mode: "current" }) };
   }

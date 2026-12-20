@@ -117,6 +117,14 @@ export function activate(context: vscode.ExtensionContext): void {
           `Mode: ${result.proofMode?.mode ?? modes.mode}`,
           ``,
         ];
+        if (result.descriptionFilePath) {
+          lines.push(
+            `Saved descriptions: \`${result.descriptionFilePath}\``,
+            ``,
+            `The saved description file is not a Verified result. Lean remains the only source of that status.`,
+            ``
+          );
+        }
         if (result.provedDescription) {
           lines.push(`## Proved description`, ``, result.provedDescription, ``);
         }
@@ -150,8 +158,11 @@ export function activate(context: vscode.ExtensionContext): void {
         await showResultDocument("Lean Verify", lines.join("\n"));
 
         if (result.proofMode?.awaitingUserDecision) {
+          const saved = result.descriptionFilePath
+            ? ` Descriptions saved: ${result.descriptionFilePath}. The saved file is not a Verified result.`
+            : "";
           const choice = await vscode.window.showInformationMessage(
-            "Human-in-the-loop: compare the proved description with the wanted description.",
+            `Human-in-the-loop: compare the proved description with the wanted description.${saved}`,
             "Accept",
             "Reject"
           );
@@ -161,8 +172,11 @@ export function activate(context: vscode.ExtensionContext): void {
             );
           }
         } else {
+          const saved = result.descriptionFilePath
+            ? ` Descriptions saved: ${result.descriptionFilePath}. The saved file is not a Verified result.`
+            : "";
           await vscode.window.showInformationMessage(
-            `Lean Verify: ${result.status} (mode ${result.proofMode?.mode ?? modes.mode}). A match score is not a Verified result.`
+            `Lean Verify: ${result.status} (mode ${result.proofMode?.mode ?? modes.mode}). A match score is not a Verified result.${saved}`
           );
         }
       } catch (err) {

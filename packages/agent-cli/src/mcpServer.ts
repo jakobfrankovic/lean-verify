@@ -153,6 +153,14 @@ export async function dispatchMcpTool(
         {
           anchorId: String(args.anchorId ?? ""),
           proofSource: String(args.proofSource ?? ""),
+          verificationMode:
+            args.verificationMode === "human" ||
+            args.verificationMode === "auto" ||
+            args.verificationMode === "current"
+              ? args.verificationMode
+              : undefined,
+          wantedDescription:
+            args.wantedDescription !== undefined ? String(args.wantedDescription) : undefined,
         },
         deps
       );

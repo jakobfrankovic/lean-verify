@@ -69,6 +69,15 @@ export interface CheckProofOutput {
   readonly jevCheck?: JevDescriptionCheck;
   /** Mode outcome: comparison, human stop, or auto-loop stop. Never a Verified result. */
   readonly proofMode?: ProofModeOutcome;
+  /**
+   * Absolute path of the markdown file written under `.verifier/descriptions/`
+   * after Lean returned. Reopening this file is not a Verified result.
+   */
+  readonly descriptionFilePath?: string;
+  /** Function name used in the saved description filename. */
+  readonly descriptionFunctionName?: string;
+  /** Run id used in the saved description filename. */
+  readonly descriptionRunId?: string;
 }
 
 export interface VerifyUnitInput extends UnitSelector {

@@ -23,6 +23,8 @@ Shared pipeline Concepts (see [`docs/pipeline.md`](./docs/pipeline.md)):
 
 After Lean accepts a proof, the tool always shows a plain description of what was proved. The description comes from the accepted `Check.lean` obligations and the axiom audit, even when JEV is off.
 
+After Lean returns, the proved description (and the wanted description when one was supplied) is saved as markdown under `.verifier/descriptions/`, one file per function and run. The CLI and VS Code print the saved path. Reopening that file is not a Verified result.
+
 Verification modes (default **current**):
 
 1. `current` — prove and show the proved description. Stop.
