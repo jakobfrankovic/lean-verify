@@ -36,7 +36,11 @@ Concepts: **Mathematical Function Object (MFO)**, **CoreIR**, **SoundnessEnvelop
 
 CLI exit codes: `0` Verified · `2` SoundnessLimited · `10` IncompleteOrRefuted · `11` Input/extraction · `12` Security/policy.
 
-Optional JEV description check (default off): `--jev` / `verifier.jev.enabled`. After a kernel accept, the description is derived from `Check.lean` and judged by JEV; a low score regenerates only the description. The score never changes `Verified` / `SoundnessLimited`.
+After a kernel accept, the proved description is always shown and is derived from `Check.lean` plus the axiom audit.
+
+Modes: `--mode current|human|auto` / `verifier.mode` (default `current`). Wanted behavior: `--wanted` / `verifier.wantedBehavior`. Auto-loop stops on proof failure, no match improvement, or `--auto-retries` / `verifier.autoLoop.maxRetries`.
+
+Optional JEV match (default off): `--jev` / `verifier.jev.enabled`. When on, JEV scores whether the proved description matches the wanted description. The score never changes `Verified` / `SoundnessLimited`. When JEV is off, both descriptions are still shown and JEV is not called.
 
 ## Test tiers (scaffold)
 

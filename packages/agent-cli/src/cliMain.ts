@@ -4,8 +4,8 @@
  *
  * Subcommands:
  *   lean-verify anchor <file> [--symbol NAME] [--line N] [--obligation KIND]... [--formal-spec-pre ...] [--formal-spec-post ...] [--json]
- *   lean-verify check  --anchor-id sha256:<hex> (--proof-stdin | --proof-file PATH) [--jev] [--json]
- *   lean-verify verify <file> [--symbol NAME] [--line N] [--spec TEXT] [--provider KIND] [--model SLUG] [--max-rounds N] [--jev] [--json]
+ *   lean-verify check  --anchor-id sha256:<hex> (--proof-stdin | --proof-file PATH) [--jev] [--mode current|human|auto] [--wanted TEXT] [--json]
+ *   lean-verify verify <file> [--symbol NAME] [--line N] [--spec TEXT] [--provider KIND] [--model SLUG] [--max-rounds N] [--jev] [--mode current|human|auto] [--wanted TEXT] [--auto-retries N] [--json]
  *   lean-verify mcp [--workspace DIR]
  *
  * Exit codes: 0 Verified | 2 SoundnessLimited | 10 IncompleteOrRefuted
@@ -19,17 +19,22 @@ import {
   RealCliLlmProvider,
   RealLeanKernelVerifier,
   RealMfoLeanAnchor,
+  applyProofModesToCheck,
   checkLeanProof,
   exitCodeForStatus,
   extractLeanAnchor,
   jevConfigFromEnv,
+  parseVerificationMode,
+  proofModeConfigFromEnv,
   verifyUnit,
   type AgentToolDeps,
   type CheckProofOutput,
   type CliProviderKind,
   type JevCheckConfig,
   type ObligationKind,
+  type ProofModeConfig,
 } from "@lean-verify/core";
+import { createInterface } from "node:readline";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { runMcpServer } from "./mcpServer.js";
@@ -37,14 +42,27 @@ import { runMcpServer } from "./mcpServer.js";
 function usage(): never {
   process.stderr.write(`Usage:
   lean-verify anchor <file> [--symbol NAME] [--line N] [--obligation KIND]... [--formal-spec-pre EXPR] [--formal-spec-post EXPR] [--workspace DIR] [--json]
-  lean-verify check --anchor-id sha256:<hex> (--proof-stdin | --proof-file PATH) [--workspace DIR] [--jev] [--jev-threshold N] [--jev-max-retries N] [--json]
-  lean-verify verify <file> [--symbol NAME] [--line N] [--spec TEXT] [--obligation KIND]... [--provider KIND] [--model SLUG] [--max-rounds N] [--workspace DIR] [--jev] [--jev-threshold N] [--jev-max-retries N] [--json]
+  lean-verify check --anchor-id sha256:<hex> (--proof-stdin | --proof-file PATH) [--workspace DIR] [--jev] [--jev-threshold N] [--jev-max-retries N] [--mode current|human|auto] [--wanted TEXT] [--json]
+  lean-verify verify <file> [--symbol NAME] [--line N] [--spec TEXT] [--obligation KIND]... [--provider KIND] [--model SLUG] [--max-rounds N] [--workspace DIR] [--jev] [--jev-threshold N] [--jev-max-retries N] [--mode current|human|auto] [--wanted TEXT] [--auto-retries N] [--json]
   lean-verify mcp [--workspace DIR]
 
-Optional JEV description check (default off):
-  --jev                 After Lean accepts a proof, describe the accepted theorem and ask JEV
-                        whether that description matches the proof. The JEV score is not a
-                        verification result. Also enabled by VERIFIER_JEV_ENABLED=1.
+Verification modes (default: current):
+  --mode current        Prove and show the proved description. Stop.
+  --mode human          Show the proved description next to the wanted description, then stop for you to decide.
+  --mode auto           Change the code, prove again, and compare until the match is close or a stop condition hits.
+  --wanted TEXT         User-supplied wanted behavior description. Required for human and auto.
+  --auto-retries N      Auto-loop retry limit after the first proof (default 3).
+
+After Lean accepts a proof, the proved description is always shown, even when JEV is off.
+The description comes from accepted Check.lean obligations and the axiom audit.
+
+Optional JEV match (default off):
+  --jev                 When on, JEV scores whether descriptions match. A JEV score is never a Verified result.
+                        Also enabled by VERIFIER_JEV_ENABLED=1.
+                        When JEV is off, both descriptions are still shown and JEV is not called.
+
+Auto-loop stops: proof fails, the match does not improve, or the retry limit is hit.
+The last proved behavior is always shown.
 
 Exit codes:
   0  Verified
@@ -61,6 +79,7 @@ function buildDeps(options: {
   provider?: CliProviderKind;
   modelOverride?: string;
   jev?: JevCheckConfig;
+  proofMode?: ProofModeConfig;
 }): AgentToolDeps {
   const provider: CliProviderKind =
     options.provider ??
@@ -79,6 +98,7 @@ function buildDeps(options: {
     anchorStore: new DiskAnchorStore(join(options.workspaceRoot, ".verifier", "anchors")),
     proofCache: new DiskProofCache(join(options.workspaceRoot, ".verifier", "cache")),
     jev: options.jev,
+    proofMode: options.proofMode,
   };
 }
 
@@ -93,20 +113,91 @@ function resolveCliJev(args: string[]): JevCheckConfig {
   });
 }
 
+function resolveCliProofMode(args: string[]): ProofModeConfig {
+  const modeFlag = parseFlag(args, "--mode");
+  const wantedFlag = parseFlag(args, "--wanted");
+  const retriesFlag = parseFlag(args, "--auto-retries");
+  return proofModeConfigFromEnv(process.env, {
+    mode: modeFlag !== undefined ? parseVerificationMode(modeFlag) : undefined,
+    wantedDescription: wantedFlag,
+    autoMaxRetries: retriesFlag !== undefined ? Number(retriesFlag) : undefined,
+  });
+}
+
 function emitHumanResult(result: CheckProofOutput): void {
   process.stdout.write(`${result.status}\n`);
-  if (!result.jevCheck) return;
-  process.stdout.write("\nTheorem description (from accepted Check.lean obligations; not a verification result):\n");
-  process.stdout.write(`${result.jevCheck.description}\n`);
-  if (result.jevCheck.score === null) {
-    process.stdout.write("JEV score: unavailable\n");
-  } else {
+  if (result.provedDescription) {
     process.stdout.write(
-      `JEV score: ${result.jevCheck.score} (threshold ${result.jevCheck.threshold}; match=${String(result.jevCheck.matched)}; not a verification result)\n`
+      "\nProved description (from accepted Check.lean obligations and the axiom audit; not a substitute for the kernel verdict):\n"
     );
+    process.stdout.write(`${result.provedDescription}\n`);
   }
-  if (result.jevCheck.error) {
-    process.stdout.write(`${result.jevCheck.error}\n`);
+  if (result.jevCheck) {
+    process.stdout.write("\nJEV description check (not a verification result):\n");
+    process.stdout.write(`${result.jevCheck.description}\n`);
+    if (result.jevCheck.score === null) {
+      process.stdout.write("JEV score: unavailable\n");
+    } else {
+      process.stdout.write(
+        `JEV score: ${result.jevCheck.score} (threshold ${result.jevCheck.threshold}; match=${String(result.jevCheck.matched)}; not a verification result)\n`
+      );
+    }
+    if (result.jevCheck.error) {
+      process.stdout.write(`${result.jevCheck.error}\n`);
+    }
+  }
+  const mode = result.proofMode;
+  if (!mode) return;
+  process.stdout.write(`\nVerification mode: ${mode.mode}\n`);
+  if (mode.message) process.stdout.write(`${mode.message}\n`);
+  if (mode.comparison) {
+    process.stdout.write("\nWanted description:\n");
+    process.stdout.write(`${mode.comparison.wantedDescription}\n`);
+    process.stdout.write("\nProved description:\n");
+    process.stdout.write(`${mode.comparison.provedDescription}\n`);
+    if (mode.comparison.jevCalled) {
+      if (mode.comparison.matchScore === null) {
+        process.stdout.write("JEV wanted-match score: unavailable (not a verification result)\n");
+      } else {
+        process.stdout.write(
+          `JEV wanted-match score: ${mode.comparison.matchScore} (scale ${mode.comparison.matchScale}; match=${String(mode.comparison.matched)}; not a verification result)\n`
+        );
+      }
+    } else {
+      process.stdout.write(
+        "JEV is off. Both descriptions are shown. JEV was not called. A local comparison is used only to decide auto-loop stops and is not a Verified result.\n"
+      );
+    }
+  }
+  if (mode.autoLoop) {
+    process.stdout.write(
+      `Auto loop: rounds=${mode.autoLoop.roundsUsed}; stop=${mode.autoLoop.stopReason}\n`
+    );
+    if (mode.autoLoop.lastProvedDescription) {
+      process.stdout.write("\nLast proved behavior:\n");
+      process.stdout.write(`${mode.autoLoop.lastProvedDescription}\n`);
+    }
+  }
+}
+
+async function maybeAskHumanDecision(result: CheckProofOutput, json: boolean): Promise<void> {
+  if (json || !result.proofMode?.awaitingUserDecision) return;
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    process.stdout.write(
+      "Human-in-the-loop stopped for your decision. Re-run in a terminal to accept or reject.\n"
+    );
+    return;
+  }
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const answer = await new Promise<string>((resolveAnswer) => {
+    rl.question("Does the proved description match the wanted behavior? [accept/reject] ", resolveAnswer);
+  });
+  rl.close();
+  const decision = answer.trim().toLowerCase();
+  if (decision === "accept" || decision === "a" || decision === "y" || decision === "yes") {
+    process.stdout.write("User decision: accept. Lean status is unchanged.\n");
+  } else {
+    process.stdout.write("User decision: reject. Lean status is unchanged.\n");
   }
 }
 
@@ -156,11 +247,13 @@ async function main(argv: string[]): Promise<void> {
   }
 
   const json = hasFlag(args, "--json");
+  const proofMode = resolveCliProofMode(args);
   const deps = buildDeps({
     workspaceRoot,
     provider: parseFlag(args, "--provider") as CliProviderKind | undefined,
     modelOverride: parseFlag(args, "--model"),
     jev: resolveCliJev(args),
+    proofMode,
   });
 
   try {
@@ -208,9 +301,20 @@ async function main(argv: string[]): Promise<void> {
         }
         proofSource = readFileSync(proofFile, "utf8");
       }
-      const result = await checkLeanProof({ anchorId, proofSource }, deps);
+      const checked = await checkLeanProof({ anchorId, proofSource }, deps);
+      const result = await applyProofModesToCheck(
+        checked,
+        {
+          verificationMode: proofMode.mode,
+          wantedDescription: proofMode.wantedDescription,
+        },
+        deps
+      );
       if (json) emitJson(result);
-      else emitHumanResult(result);
+      else {
+        emitHumanResult(result);
+        await maybeAskHumanDecision(result, json);
+      }
       process.exit(exitCodeForStatus(result.status));
     }
 
@@ -237,11 +341,17 @@ async function main(argv: string[]): Promise<void> {
           maxRepairRounds: parseFlag(args, "--max-rounds")
             ? Number(parseFlag(args, "--max-rounds"))
             : undefined,
+          verificationMode: proofMode.mode,
+          wantedDescription: proofMode.wantedDescription,
+          autoMaxRetries: proofMode.autoMaxRetries,
         },
         deps
       );
       if (json) emitJson(result);
-      else emitHumanResult(result);
+      else {
+        emitHumanResult(result);
+        await maybeAskHumanDecision(result, json);
+      }
       process.exit(exitCodeForStatus(result.status));
     }
 

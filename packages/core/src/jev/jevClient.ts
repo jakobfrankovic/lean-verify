@@ -34,6 +34,12 @@ export const DESCRIPTION_MATCH_CRITERIA = [
   "The description matches the accepted theorem, including precondition, postcondition, frame, and axiom-audit assumptions, and does not add extra claims.",
 ] as const;
 
+export const WANTED_MATCH_CRITERIA = [
+  "The proved description contradicts the wanted description.",
+  "The proved description is only loosely related to the wanted description.",
+  "The proved description is a close match for the wanted description.",
+] as const;
+
 function trimSlash(url: string): string {
   return url.replace(/\/+$/, "");
 }
@@ -176,6 +182,84 @@ export class HttpJevClient implements JevClient {
     if (typeof score !== "number" || !Number.isFinite(score)) {
       throw new JevUnreachableError(
         `JEV check is enabled but JEV did not return a numeric description_match score. The Lean kernel status is unchanged; the JEV score is not a verification result.`
+      );
+    }
+
+    return { score, model: parsed.model, raw: parsed };
+  }
+
+  async scoreWantedMatch(input: {
+    readonly provedDescription: string;
+    readonly wantedDescription: string;
+    readonly timeoutMs: number;
+  }): Promise<JevJudgeResult> {
+    const endpoint = await resolveJevEndpoint(this.config);
+    const url = systemOneUrl(endpoint.baseUrl);
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (endpoint.apiKey) {
+      headers.Authorization = `Bearer ${endpoint.apiKey}`;
+    }
+
+    const body = {
+      model: endpoint.model,
+      state: {
+        scope:
+          "Judge only whether `proved_description` matches `wanted_description`. The proved description comes from accepted Check.lean obligations and the axiom audit. A high score is not a Lean Verified result.",
+        proved_description: input.provedDescription,
+        wanted_description: input.wantedDescription,
+      },
+      questions: {
+        wanted_match: {
+          type: "score",
+          instructions:
+            "How closely does `proved_description` match `wanted_description`? Ignore whether you personally would call the code verified.",
+          criteria: [...WANTED_MATCH_CRITERIA],
+        },
+      },
+    };
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), input.timeoutMs);
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new JevUnreachableError(
+        `JEV check is enabled but JEV is unreachable at ${url}: ${detail}. The Lean kernel status is unchanged; the JEV score is not a verification result.`
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const text = await response.text();
+    if (!response.ok) {
+      throw new JevUnreachableError(
+        `JEV check is enabled but JEV returned HTTP ${response.status} from ${url}: ${text.slice(0, 400)}. The Lean kernel status is unchanged; the JEV score is not a verification result.`
+      );
+    }
+
+    let parsed: {
+      model?: string;
+      answers?: { wanted_match?: { type?: string; score?: number } };
+    };
+    try {
+      parsed = JSON.parse(text) as typeof parsed;
+    } catch {
+      throw new JevUnreachableError(
+        `JEV check is enabled but JEV returned a non-JSON response from ${url}. The Lean kernel status is unchanged; the JEV score is not a verification result.`
+      );
+    }
+
+    const score = parsed.answers?.wanted_match?.score;
+    if (typeof score !== "number" || !Number.isFinite(score)) {
+      throw new JevUnreachableError(
+        `JEV check is enabled but JEV did not return a numeric wanted_match score. The Lean kernel status is unchanged; the JEV score is not a verification result.`
       );
     }
 
