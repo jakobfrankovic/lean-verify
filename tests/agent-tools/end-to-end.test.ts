@@ -11,6 +11,7 @@ import {
   RealMfoLeanAnchor,
   buildProviderCommand,
   extractLeanCodeBlock,
+  missingCliLlmMessage,
   resolveExecutableForSpawn,
   resolveLeanBinary,
   verifyUnit,
@@ -138,6 +139,24 @@ describe("CliLlmProvider profiles & Windows spawn safety", () => {
     expect(out.leanModuleSource).toContain("import Anchor");
     expect(out.leanModuleSource).toContain("stdin:hello_prompt");
     expect(out.leanModuleSource).toContain("guard:true");
+  });
+
+  it("reports a missing coding CLI with the program name, verify, and --provider", async () => {
+    const missing = "lean-verify-missing-cli-xyz";
+    const provider = new RealCliLlmProvider({
+      provider: "custom",
+      binaryPath: missing,
+      timeoutMs: 2_000,
+    });
+
+    await expect(
+      provider.invoke("hello_prompt", { isCancellationRequested: false })
+    ).rejects.toThrow(missingCliLlmMessage(missing));
+    expect(missingCliLlmMessage(missing)).toContain(`Missing coding CLI "${missing}"`);
+    expect(missingCliLlmMessage(missing)).toContain("verify needs");
+    expect(missingCliLlmMessage(missing)).toContain("to write the proof");
+    expect(missingCliLlmMessage(missing)).toContain("--provider");
+    expect(missingCliLlmMessage("agent")).not.toContain("Verified");
   });
 
   it("extracts fenced lean code blocks cleanly from JSON and ANSI output", () => {

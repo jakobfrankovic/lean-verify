@@ -350,6 +350,11 @@ export class RealCliLlmProvider implements CliLlmProvider {
           if (killEscalation) clearTimeout(killEscalation);
           if (!settled) {
             settled = true;
+            const errno = err as NodeJS.ErrnoException;
+            if (errno.code === "ENOENT") {
+              rejectPromise(new Error(missingCliLlmMessage(command)));
+              return;
+            }
             rejectPromise(
               new Error(`Failed to spawn CLI LLM "${command}": ${err.message}`)
             );
@@ -426,6 +431,15 @@ export class StubCliLlmProvider implements CliLlmProvider {
     ].join("\n");
     return { rawStdout: leanModuleSource, leanModuleSource };
   }
+}
+
+/** User-facing error when the coding CLI needed to write a proof is not installed. */
+export function missingCliLlmMessage(program: string): string {
+  return (
+    `Missing coding CLI "${program}". ` +
+    `verify needs ${program} to write the proof. ` +
+    `Install ${program}, or pass --provider to use another supported CLI.`
+  );
 }
 
 export function isRecursiveSynthesisBlocked(env: NodeJS.ProcessEnv = process.env): boolean {
