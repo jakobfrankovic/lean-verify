@@ -45,7 +45,12 @@ import { generateProofDescription } from "../jev/proofDescription.js";
 import { isAcceptedKernelStatus, runJevDescriptionCheck } from "../jev/runDescriptionCheck.js";
 import type { JevCheckConfig, JevClient, JevDescriptionCheck } from "../jev/types.js";
 import { applyProofModesToVerify } from "../modes/applyModes.js";
+import { wantedDescriptionOrUndefined } from "../modes/config.js";
 import type { ProofModeConfig, SourceRewriter, WantedMatchClient } from "../modes/types.js";
+import {
+  newDescriptionRunId,
+  persistProofDescriptions,
+} from "../descriptions/persist.js";
 import type {
   CheckProofInput,
   CheckProofOutput,
@@ -75,6 +80,11 @@ export interface AgentToolDeps {
   readonly sourceRewriter?: SourceRewriter;
   /** Test seam for wanted-description matching. JEV is used only when enabled. */
   readonly wantedMatchClient?: WantedMatchClient;
+  /**
+   * When true, checkLeanProof does not write a description file.
+   * verifyUnit sets this so one verify run writes one file after modes finish.
+   */
+  readonly skipDescriptionPersist?: boolean;
 }
 
 function resolveJevConfig(deps: AgentToolDeps): JevCheckConfig {
@@ -153,6 +163,70 @@ function resolveTargetPath(file: string, workspaceRoot?: string): string {
     return resolve(workspaceRoot, file);
   }
   return resolve(file);
+}
+
+function resolveWorkspaceRoot(deps: AgentToolDeps): string {
+  return deps.workspaceRoot ?? process.cwd();
+}
+
+function resolveWantedDescription(
+  inputWanted: string | undefined,
+  deps: AgentToolDeps,
+  result?: CheckProofOutput
+): string | undefined {
+  return (
+    wantedDescriptionOrUndefined(inputWanted) ??
+    wantedDescriptionOrUndefined(result?.proofMode?.comparison?.wantedDescription) ??
+    wantedDescriptionOrUndefined(deps.proofMode?.wantedDescription)
+  );
+}
+
+function functionNameFromStore(
+  result: CheckProofOutput,
+  deps: AgentToolDeps,
+  fallback?: string
+): string {
+  if (fallback?.trim()) return fallback.trim();
+  const store = deps.anchorStore ?? defaultAnchorStore;
+  const pinned = result.anchorId ? store.load(result.anchorId) : undefined;
+  const fromMfo = pinned?.mfo.displayName?.trim();
+  if (fromMfo) return fromMfo;
+  return "unit";
+}
+
+/** After Lean returns, write proved (and wanted) descriptions. Never a Verified result. */
+export function persistDescriptionsAfterLean(
+  result: CheckProofOutput,
+  context: {
+    readonly functionName: string;
+    readonly sourceFile?: string;
+    readonly wantedDescription?: string;
+    readonly runId?: string;
+  },
+  deps: AgentToolDeps
+): CheckProofOutput {
+  if (deps.skipDescriptionPersist) return result;
+  const runId = context.runId ?? result.descriptionRunId ?? newDescriptionRunId();
+  const functionName = context.functionName.trim() || result.descriptionFunctionName || "unit";
+  try {
+    const saved = persistProofDescriptions({
+      workspaceRoot: resolveWorkspaceRoot(deps),
+      functionName,
+      runId,
+      kernelStatus: result.status,
+      provedDescription: result.provedDescription,
+      wantedDescription: resolveWantedDescription(context.wantedDescription, deps, result),
+      sourceFile: context.sourceFile,
+    });
+    return {
+      ...result,
+      descriptionFilePath: saved.path,
+      descriptionFunctionName: saved.functionName,
+      descriptionRunId: saved.runId,
+    };
+  } catch {
+    return result;
+  }
 }
 
 /**
@@ -315,7 +389,7 @@ export async function checkLeanProof(
     summaryExported = true;
   }
 
-  return attachJevCheckIfEnabled(
+  const checked = await attachJevCheckIfEnabled(
     {
       status,
       anchorId: input.anchorId,
@@ -328,6 +402,14 @@ export async function checkLeanProof(
     pinned,
     deps
   );
+  return persistDescriptionsAfterLean(
+    checked,
+    {
+      functionName: pinned.mfo.displayName,
+      wantedDescription: input.wantedDescription,
+    },
+    deps
+  );
 }
 
 /**
@@ -338,16 +420,31 @@ export async function verifyUnit(
   input: VerifyUnitInput,
   deps: AgentToolDeps
 ): Promise<VerifyUnitOutput> {
-  const verified = await verifyUnitOnce(input, deps);
-  return applyProofModesToVerify(verified, input, deps, (nextInput) =>
+  const innerDeps: AgentToolDeps = { ...deps, skipDescriptionPersist: true };
+  const verified = await verifyUnitOnce(input, innerDeps);
+  const withModes = await applyProofModesToVerify(verified, input, innerDeps, (nextInput) =>
     verifyUnitOnce(
       {
         ...nextInput,
         verificationMode: "current",
       },
-      deps
+      innerDeps
     )
   );
+  const leanReturned = withModes.cacheHit || withModes.roundsUsed > 0 || withModes.kernel.typechecked;
+  if (!leanReturned) {
+    return withModes;
+  }
+  const persisted = persistDescriptionsAfterLean(
+    withModes,
+    {
+      functionName: functionNameFromStore(withModes, deps, input.symbol),
+      sourceFile: resolveTargetPath(input.file, deps.workspaceRoot),
+      wantedDescription: input.wantedDescription,
+    },
+    { ...deps, skipDescriptionPersist: false }
+  );
+  return persisted as VerifyUnitOutput;
 }
 
 async function verifyUnitOnce(

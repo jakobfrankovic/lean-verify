@@ -38,6 +38,8 @@ CLI exit codes: `0` Verified · `2` SoundnessLimited · `10` IncompleteOrRefuted
 
 After a kernel accept, the proved description is always shown and is derived from `Check.lean` plus the axiom audit.
 
+After Lean returns, descriptions are saved under `.verifier/descriptions/<function>-<run>.md`. The file includes the proved description and, when supplied, the wanted description. CLI and VS Code print the saved path. The file is not a Verified result.
+
 Modes: `--mode current|human|auto` / `verifier.mode` (default `current`). Wanted behavior: `--wanted` / `verifier.wantedBehavior`. Auto-loop stops on proof failure, no match improvement, or `--auto-retries` / `verifier.autoLoop.maxRetries`.
 
 Optional JEV match (default off): `--jev` / `verifier.jev.enabled`. When on, JEV scores whether the proved description matches the wanted description. The score never changes `Verified` / `SoundnessLimited`. When JEV is off, both descriptions are still shown and JEV is not called.
