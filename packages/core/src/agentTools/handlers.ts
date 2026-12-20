@@ -39,6 +39,9 @@ import {
   isRecursiveSynthesisBlocked,
   type CliLlmProvider,
 } from "../llm/cliLlmProvider.js";
+import { jevConfigFromEnv } from "../jev/config.js";
+import { runJevDescriptionCheck } from "../jev/runDescriptionCheck.js";
+import type { JevCheckConfig, JevClient, JevDescriptionCheck } from "../jev/types.js";
 import type {
   CheckProofInput,
   CheckProofOutput,
@@ -58,6 +61,34 @@ export interface AgentToolDeps {
   readonly enricher?: SemanticEnricherPort;
   /** Optional override for tests — inject a prebuilt MFO without filesystem extraction. */
   readonly resolveMfo?: (input: ExtractAnchorInput) => Promise<MathFunctionObject>;
+  /** Optional JEV description check. Default off; omitted means env/default-off. */
+  readonly jev?: JevCheckConfig;
+  /** Test seam for the JEV System One client. */
+  readonly jevClient?: JevClient;
+}
+
+function resolveJevConfig(deps: AgentToolDeps): JevCheckConfig {
+  return deps.jev ?? jevConfigFromEnv();
+}
+
+async function attachJevCheckIfEnabled(
+  result: CheckProofOutput,
+  proofSource: string,
+  pinned: { artifact: { checkHarnessSource: string; anchorSource: string } } | undefined,
+  deps: AgentToolDeps
+): Promise<CheckProofOutput> {
+  const config = resolveJevConfig(deps);
+  if (!config.enabled || !pinned) return result;
+  const jevCheck: JevDescriptionCheck | undefined = await runJevDescriptionCheck({
+    status: result.status,
+    checkLeanSource: pinned.artifact.checkHarnessSource,
+    anchorSource: pinned.artifact.anchorSource,
+    proofSource,
+    kernel: result.kernel,
+    config,
+    client: deps.jevClient,
+  });
+  return jevCheck ? { ...result, jevCheck } : result;
 }
 
 const defaultAnchorStore = new DiskAnchorStore();
@@ -260,14 +291,19 @@ export async function checkLeanProof(
     summaryExported = true;
   }
 
-  return {
-    status,
-    anchorId: input.anchorId,
-    cacheHit: false,
-    kernel,
-    unsolvedGoals,
-    summaryExported,
-  };
+  return attachJevCheckIfEnabled(
+    {
+      status,
+      anchorId: input.anchorId,
+      cacheHit: false,
+      kernel,
+      unsolvedGoals,
+      summaryExported,
+    },
+    input.proofSource,
+    pinned,
+    deps
+  );
 }
 
 /**
@@ -348,19 +384,27 @@ export async function verifyUnit(
     const cacheKey = buildCacheKey(pinned.artifact.anchorSha256, checkSha);
     const cached = await cache.get(cacheKey);
     if (cached && (cached.status === "Verified" || cached.status === "SoundnessLimited")) {
-      return {
-        status: cached.status,
-        anchorId: extracted.anchorId,
-        cacheHit: true,
-        kernel: {
-          typechecked: true,
-          diagnostics: [],
-          axiomsUsed: cached.axiomsUsed ?? [],
-          unauthorizedAxioms: [],
-          triggeredMfoAssumptions: [],
+      const cachedResult = await attachJevCheckIfEnabled(
+        {
+          status: cached.status,
+          anchorId: extracted.anchorId,
+          cacheHit: true,
+          kernel: {
+            typechecked: true,
+            diagnostics: [],
+            axiomsUsed: cached.axiomsUsed ?? [],
+            unauthorizedAxioms: [],
+            triggeredMfoAssumptions: [],
+          },
+          unsolvedGoals: [],
+          summaryExported: true,
         },
-        unsolvedGoals: [],
-        summaryExported: true,
+        cached.proofSource,
+        pinned,
+        deps
+      );
+      return {
+        ...cachedResult,
         roundsUsed: 0,
         synthesizedProofSource: cached.proofSource,
       };

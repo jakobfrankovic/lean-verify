@@ -11,13 +11,17 @@
  */
 
 import * as vscode from "vscode";
+import { readJevSettings } from "./jevSettings.js";
 
 export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.commands.registerCommand("verifier.inspectMathIr", async () => {
       // TODO: run extraction pipeline on active editor selection / symbol
+      const jev = readJevSettings();
       await vscode.window.showInformationMessage(
-        "Lean Verify: Inspect Math IR is a scaffold stub (extraction TODO)."
+        `Lean Verify: Inspect Math IR is a scaffold stub (extraction TODO). JEV description check: ${
+          jev.enabled ? "on" : "off"
+        } (setting verifier.jev.enabled; score is not a verification result).`
       );
     }),
     vscode.commands.registerCommand("verifier.installAgentTool", async () => {

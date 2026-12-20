@@ -4,8 +4,8 @@
  *
  * Subcommands:
  *   lean-verify anchor <file> [--symbol NAME] [--line N] [--obligation KIND]... [--formal-spec-pre ...] [--formal-spec-post ...] [--json]
- *   lean-verify check  --anchor-id sha256:<hex> (--proof-stdin | --proof-file PATH) [--json]
- *   lean-verify verify <file> [--symbol NAME] [--line N] [--spec TEXT] [--provider KIND] [--model SLUG] [--max-rounds N] [--json]
+ *   lean-verify check  --anchor-id sha256:<hex> (--proof-stdin | --proof-file PATH) [--jev] [--json]
+ *   lean-verify verify <file> [--symbol NAME] [--line N] [--spec TEXT] [--provider KIND] [--model SLUG] [--max-rounds N] [--jev] [--json]
  *   lean-verify mcp [--workspace DIR]
  *
  * Exit codes: 0 Verified | 2 SoundnessLimited | 10 IncompleteOrRefuted
@@ -22,9 +22,12 @@ import {
   checkLeanProof,
   exitCodeForStatus,
   extractLeanAnchor,
+  jevConfigFromEnv,
   verifyUnit,
   type AgentToolDeps,
+  type CheckProofOutput,
   type CliProviderKind,
+  type JevCheckConfig,
   type ObligationKind,
 } from "@lean-verify/core";
 import { readFileSync } from "node:fs";
@@ -34,9 +37,14 @@ import { runMcpServer } from "./mcpServer.js";
 function usage(): never {
   process.stderr.write(`Usage:
   lean-verify anchor <file> [--symbol NAME] [--line N] [--obligation KIND]... [--formal-spec-pre EXPR] [--formal-spec-post EXPR] [--workspace DIR] [--json]
-  lean-verify check --anchor-id sha256:<hex> (--proof-stdin | --proof-file PATH) [--workspace DIR] [--json]
-  lean-verify verify <file> [--symbol NAME] [--line N] [--spec TEXT] [--obligation KIND]... [--provider KIND] [--model SLUG] [--max-rounds N] [--workspace DIR] [--json]
+  lean-verify check --anchor-id sha256:<hex> (--proof-stdin | --proof-file PATH) [--workspace DIR] [--jev] [--jev-threshold N] [--jev-max-retries N] [--json]
+  lean-verify verify <file> [--symbol NAME] [--line N] [--spec TEXT] [--obligation KIND]... [--provider KIND] [--model SLUG] [--max-rounds N] [--workspace DIR] [--jev] [--jev-threshold N] [--jev-max-retries N] [--json]
   lean-verify mcp [--workspace DIR]
+
+Optional JEV description check (default off):
+  --jev                 After Lean accepts a proof, describe the accepted theorem and ask JEV
+                        whether that description matches the proof. The JEV score is not a
+                        verification result. Also enabled by VERIFIER_JEV_ENABLED=1.
 
 Exit codes:
   0  Verified
@@ -52,6 +60,7 @@ function buildDeps(options: {
   workspaceRoot: string;
   provider?: CliProviderKind;
   modelOverride?: string;
+  jev?: JevCheckConfig;
 }): AgentToolDeps {
   const provider: CliProviderKind =
     options.provider ??
@@ -69,7 +78,36 @@ function buildDeps(options: {
     workspaceRoot: options.workspaceRoot,
     anchorStore: new DiskAnchorStore(join(options.workspaceRoot, ".verifier", "anchors")),
     proofCache: new DiskProofCache(join(options.workspaceRoot, ".verifier", "cache")),
+    jev: options.jev,
   };
+}
+
+function resolveCliJev(args: string[]): JevCheckConfig {
+  const enabled = hasFlag(args, "--jev") || jevConfigFromEnv().enabled;
+  const thresholdFlag = parseFlag(args, "--jev-threshold");
+  const retriesFlag = parseFlag(args, "--jev-max-retries");
+  return jevConfigFromEnv(process.env, {
+    enabled,
+    threshold: thresholdFlag !== undefined ? Number(thresholdFlag) : undefined,
+    maxDescriptionRetries: retriesFlag !== undefined ? Number(retriesFlag) : undefined,
+  });
+}
+
+function emitHumanResult(result: CheckProofOutput): void {
+  process.stdout.write(`${result.status}\n`);
+  if (!result.jevCheck) return;
+  process.stdout.write("\nTheorem description (from accepted Check.lean obligations; not a verification result):\n");
+  process.stdout.write(`${result.jevCheck.description}\n`);
+  if (result.jevCheck.score === null) {
+    process.stdout.write("JEV score: unavailable\n");
+  } else {
+    process.stdout.write(
+      `JEV score: ${result.jevCheck.score} (threshold ${result.jevCheck.threshold}; match=${String(result.jevCheck.matched)}; not a verification result)\n`
+    );
+  }
+  if (result.jevCheck.error) {
+    process.stdout.write(`${result.jevCheck.error}\n`);
+  }
 }
 
 function parseFlag(argv: string[], name: string): string | undefined {
@@ -122,6 +160,7 @@ async function main(argv: string[]): Promise<void> {
     workspaceRoot,
     provider: parseFlag(args, "--provider") as CliProviderKind | undefined,
     modelOverride: parseFlag(args, "--model"),
+    jev: resolveCliJev(args),
   });
 
   try {
@@ -171,7 +210,7 @@ async function main(argv: string[]): Promise<void> {
       }
       const result = await checkLeanProof({ anchorId, proofSource }, deps);
       if (json) emitJson(result);
-      else process.stdout.write(`${result.status}\n`);
+      else emitHumanResult(result);
       process.exit(exitCodeForStatus(result.status));
     }
 
@@ -202,7 +241,7 @@ async function main(argv: string[]): Promise<void> {
         deps
       );
       if (json) emitJson(result);
-      else process.stdout.write(`${result.status}\n`);
+      else emitHumanResult(result);
       process.exit(exitCodeForStatus(result.status));
     }
 
