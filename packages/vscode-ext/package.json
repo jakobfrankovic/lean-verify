@@ -110,6 +110,21 @@
           "type": "number",
           "default": 60000,
           "description": "Per-call CLI LLM timeout in milliseconds."
+        },
+        "verifier.jev.enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Optional JEV check: after Lean accepts a proof, describe the accepted theorem and ask JEV whether that description matches the proof. Default off. The JEV score is not a verification result."
+        },
+        "verifier.jev.threshold": {
+          "type": "number",
+          "default": 1.5,
+          "description": "Minimum JEV description-match score (0–2 scale) before regenerating only the description. Used only when verifier.jev.enabled is true."
+        },
+        "verifier.jev.maxDescriptionRetries": {
+          "type": "number",
+          "default": 2,
+          "description": "Maximum extra description regenerations when the JEV score is below the threshold. The accepted proof is never regenerated."
         }
       }
     }

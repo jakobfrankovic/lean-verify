@@ -36,6 +36,8 @@ Concepts: **Mathematical Function Object (MFO)**, **CoreIR**, **SoundnessEnvelop
 
 CLI exit codes: `0` Verified · `2` SoundnessLimited · `10` IncompleteOrRefuted · `11` Input/extraction · `12` Security/policy.
 
+Optional JEV description check (default off): `--jev` / `verifier.jev.enabled`. After a kernel accept, the description is derived from `Check.lean` and judged by JEV; a low score regenerates only the description. The score never changes `Verified` / `SoundnessLimited`.
+
 ## Test tiers (scaffold)
 
 From **Expanded Verification Test Catalog**:

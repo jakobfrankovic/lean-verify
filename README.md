@@ -21,6 +21,8 @@ Shared pipeline Concepts (see [`docs/pipeline.md`](./docs/pipeline.md)):
 4. **Oracle** — `LeanKernelVerifier` (`lake env lean --json`) + axiom class audit
 5. **Surfaces** — MCP / `--json` CLI / VS Code `languageModelTools`
 
+Optional **JEV description check** (default off): after Lean accepts a proof, the tool writes a plain-language description of the accepted `Check.lean` obligations (precondition, postcondition, frame, axiom-audit assumptions) and asks JEV whether that description matches the proof. The JEV score is not a verification result. Enable with CLI `--jev` or VS Code setting `verifier.jev.enabled`.
+
 Dual agent modes:
 
 - **Mode A** `verify_unit` — one-shot nested CLI-LLM repair (recursion-guarded)

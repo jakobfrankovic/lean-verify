@@ -5,6 +5,7 @@
 
 import type { SoundnessEnvelope, SourceSpan, SymbolId } from "../extraction/mathIr.js";
 import type { KernelCheckOutcome } from "../lean/kernelVerifier.js";
+import type { JevDescriptionCheck } from "../jev/types.js";
 
 export type ObligationKind = "frame" | "noUnhandledExn" | "termination" | "contract";
 
@@ -56,6 +57,8 @@ export interface CheckProofOutput {
   readonly kernel: KernelCheckOutcome;
   readonly unsolvedGoals: readonly LeanUnsolvedGoal[];
   readonly summaryExported: boolean;
+  /** Present only when the optional JEV description check is enabled and Lean accepted the proof. */
+  readonly jevCheck?: JevDescriptionCheck;
 }
 
 export interface VerifyUnitInput extends UnitSelector {

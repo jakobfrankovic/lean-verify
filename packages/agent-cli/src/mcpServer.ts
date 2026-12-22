@@ -14,6 +14,7 @@ import {
   RealMfoLeanAnchor,
   checkLeanProof,
   extractLeanAnchor,
+  jevConfigFromEnv,
   verifyUnit,
   type AgentToolDeps,
   type CliProviderKind,
@@ -110,6 +111,7 @@ export function createMcpDeps(workspaceRoot: string): AgentToolDeps {
     workspaceRoot,
     anchorStore: new DiskAnchorStore(join(workspaceRoot, ".verifier", "anchors")),
     proofCache: new DiskProofCache(join(workspaceRoot, ".verifier", "cache")),
+    jev: jevConfigFromEnv(),
   };
 }
 
