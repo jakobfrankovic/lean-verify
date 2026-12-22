@@ -9,12 +9,13 @@
   },
   "scripts": {
     "build": "pnpm --filter @lean-verify/core build && pnpm --filter @lean-verify/agent-cli build && pnpm --filter ./packages/vscode-ext build && tsc -p evals/capability-flip/tsconfig.json",
-    "test": "pnpm run test:mfo && pnpm run test:kernel && pnpm run test:agent-tools && pnpm run test:evals && pnpm run test:jev",
+    "test": "pnpm run test:mfo && pnpm run test:kernel && pnpm run test:agent-tools && pnpm run test:evals && pnpm run test:jev && pnpm run test:modes",
     "test:mfo": "vitest run tests/mfo",
     "test:kernel": "vitest run tests/kernel",
     "test:agent-tools": "vitest run tests/agent-tools",
     "test:evals": "vitest run tests/evals",
     "test:jev": "vitest run tests/jev",
+    "test:modes": "vitest run tests/modes",
     "typecheck": "pnpm --filter @lean-verify/core build && pnpm -r run typecheck && tsc -p evals/capability-flip/tsconfig.json --noEmit",
     "lint": "pnpm run typecheck",
     "eval:capability-flip": "tsc -p evals/capability-flip/tsconfig.json && node evals/capability-flip/dist/runner.js"

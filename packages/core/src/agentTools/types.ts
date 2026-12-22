@@ -6,6 +6,7 @@
 import type { SoundnessEnvelope, SourceSpan, SymbolId } from "../extraction/mathIr.js";
 import type { KernelCheckOutcome } from "../lean/kernelVerifier.js";
 import type { JevDescriptionCheck } from "../jev/types.js";
+import type { ProofModeOutcome, VerificationMode } from "../modes/types.js";
 
 export type ObligationKind = "frame" | "noUnhandledExn" | "termination" | "contract";
 
@@ -39,6 +40,8 @@ export interface ExtractAnchorOutput {
 export interface CheckProofInput {
   readonly anchorId: string;
   readonly proofSource: string;
+  readonly verificationMode?: VerificationMode;
+  readonly wantedDescription?: string;
 }
 
 export interface LeanUnsolvedGoal {
@@ -57,8 +60,15 @@ export interface CheckProofOutput {
   readonly kernel: KernelCheckOutcome;
   readonly unsolvedGoals: readonly LeanUnsolvedGoal[];
   readonly summaryExported: boolean;
+  /**
+   * Present after Lean accepts the proof (Verified or SoundnessLimited).
+   * Derived only from accepted Check.lean obligations and the axiom audit.
+   */
+  readonly provedDescription?: string;
   /** Present only when the optional JEV description check is enabled and Lean accepted the proof. */
   readonly jevCheck?: JevDescriptionCheck;
+  /** Mode outcome: comparison, human stop, or auto-loop stop. Never a Verified result. */
+  readonly proofMode?: ProofModeOutcome;
 }
 
 export interface VerifyUnitInput extends UnitSelector {
@@ -66,6 +76,9 @@ export interface VerifyUnitInput extends UnitSelector {
   readonly formalSpec?: { readonly pre?: string; readonly post: string };
   readonly obligations?: readonly ObligationKind[];
   readonly maxRepairRounds?: number;
+  readonly verificationMode?: VerificationMode;
+  readonly wantedDescription?: string;
+  readonly autoMaxRetries?: number;
 }
 
 export interface VerifyUnitOutput extends CheckProofOutput {

@@ -129,9 +129,19 @@ describe("optional JEV description check", () => {
       );
       expect(result.status).toBe("Verified");
       expect(result.jevCheck).toBeUndefined();
+      expect(result.provedDescription).toContain("Check.lean");
+      expect(result.provedDescription).toContain("lo ≤ hi");
       expect(jev.descriptions).toHaveLength(0);
       expect(Object.keys(result).sort()).toEqual(
-        ["anchorId", "cacheHit", "kernel", "status", "summaryExported", "unsolvedGoals"].sort()
+        [
+          "anchorId",
+          "cacheHit",
+          "kernel",
+          "provedDescription",
+          "status",
+          "summaryExported",
+          "unsolvedGoals",
+        ].sort()
       );
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
@@ -302,6 +312,7 @@ describe("optional JEV description check", () => {
       );
       expect(result.status).toBe("Verified");
       expect(result.jevCheck).toBeUndefined();
+      expect(result.provedDescription).toContain("Proof.target_contract");
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }

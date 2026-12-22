@@ -54,6 +54,12 @@ export interface JevClient {
     readonly description: string;
     readonly timeoutMs: number;
   }): Promise<JevJudgeResult>;
+  /** Optional: score whether the proved description matches the wanted description. */
+  scoreWantedMatch?(input: {
+    readonly provedDescription: string;
+    readonly wantedDescription: string;
+    readonly timeoutMs: number;
+  }): Promise<JevJudgeResult>;
 }
 
 export interface JevDescriptionCheck {

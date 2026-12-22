@@ -12,6 +12,7 @@
   "activationEvents": [
     "onStartupFinished",
     "onCommand:verifier.inspectMathIr",
+    "onCommand:verifier.verifyActiveUnit",
     "onCommand:verifier.installAgentTool",
     "onCommand:verifier.uninstallAgentTool"
   ],
@@ -21,6 +22,10 @@
       {
         "command": "verifier.inspectMathIr",
         "title": "Verifier: Inspect Math IR"
+      },
+      {
+        "command": "verifier.verifyActiveUnit",
+        "title": "Verifier: Verify Active Unit"
       },
       {
         "command": "verifier.installAgentTool",
@@ -79,7 +84,9 @@
             "file": { "type": "string" },
             "symbol": { "type": "string" },
             "line": { "type": "integer" },
-            "spec": { "type": "string" }
+            "spec": { "type": "string" },
+            "wantedDescription": { "type": "string" },
+            "verificationMode": { "enum": ["current", "human", "auto"] }
           }
         }
       }
@@ -125,6 +132,27 @@
           "type": "number",
           "default": 2,
           "description": "Maximum extra description regenerations when the JEV score is below the threshold. The accepted proof is never regenerated."
+        },
+        "verifier.mode": {
+          "type": "string",
+          "default": "current",
+          "enum": ["current", "human", "auto"],
+          "enumDescriptions": [
+            "Prove and show the proved description. Stop.",
+            "Show the proved description next to the wanted behavior, then stop for you to decide.",
+            "Change the code, prove again, and compare until the match is close or a retry limit is hit."
+          ],
+          "description": "Verification mode. Default is current. Lean remains the only source of a Verified result."
+        },
+        "verifier.wantedBehavior": {
+          "type": "string",
+          "default": "",
+          "description": "Wanted behavior description for human-in-the-loop and auto-loop modes. If empty, those modes say so and fall back to showing the current proved behavior only."
+        },
+        "verifier.autoLoop.maxRetries": {
+          "type": "number",
+          "default": 3,
+          "description": "Auto-loop retry limit after the first proof. The loop also stops if the proof fails or the match does not improve. The last proved behavior is always shown."
         }
       }
     }

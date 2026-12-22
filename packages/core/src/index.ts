@@ -18,3 +18,4 @@ export * from "./cache/proofCache.js";
 export * from "./agentTools/types.js";
 export * from "./agentTools/handlers.js";
 export * from "./jev/index.js";
+export * from "./modes/index.js";

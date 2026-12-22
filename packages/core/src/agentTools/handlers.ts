@@ -39,9 +39,13 @@ import {
   isRecursiveSynthesisBlocked,
   type CliLlmProvider,
 } from "../llm/cliLlmProvider.js";
+import { extractCheckFacts } from "../jev/checkObligations.js";
 import { jevConfigFromEnv } from "../jev/config.js";
-import { runJevDescriptionCheck } from "../jev/runDescriptionCheck.js";
+import { generateProofDescription } from "../jev/proofDescription.js";
+import { isAcceptedKernelStatus, runJevDescriptionCheck } from "../jev/runDescriptionCheck.js";
 import type { JevCheckConfig, JevClient, JevDescriptionCheck } from "../jev/types.js";
+import { applyProofModesToVerify } from "../modes/applyModes.js";
+import type { ProofModeConfig, SourceRewriter, WantedMatchClient } from "../modes/types.js";
 import type {
   CheckProofInput,
   CheckProofOutput,
@@ -65,10 +69,29 @@ export interface AgentToolDeps {
   readonly jev?: JevCheckConfig;
   /** Test seam for the JEV System One client. */
   readonly jevClient?: JevClient;
+  /** Verification mode, wanted description, and auto-loop limits. Default: current. */
+  readonly proofMode?: ProofModeConfig;
+  /** Test seam for auto-loop source rewrites. */
+  readonly sourceRewriter?: SourceRewriter;
+  /** Test seam for wanted-description matching. JEV is used only when enabled. */
+  readonly wantedMatchClient?: WantedMatchClient;
 }
 
 function resolveJevConfig(deps: AgentToolDeps): JevCheckConfig {
   return deps.jev ?? jevConfigFromEnv();
+}
+
+function attachProvedDescription(
+  result: CheckProofOutput,
+  pinned: { artifact: { checkHarnessSource: string; anchorSource: string } } | undefined
+): CheckProofOutput {
+  if (!pinned || !isAcceptedKernelStatus(result.status)) return result;
+  const facts = extractCheckFacts({
+    checkLeanSource: pinned.artifact.checkHarnessSource,
+    anchorSource: pinned.artifact.anchorSource,
+    kernel: result.kernel,
+  });
+  return { ...result, provedDescription: generateProofDescription(facts, 0) };
 }
 
 async function attachJevCheckIfEnabled(
@@ -77,18 +100,19 @@ async function attachJevCheckIfEnabled(
   pinned: { artifact: { checkHarnessSource: string; anchorSource: string } } | undefined,
   deps: AgentToolDeps
 ): Promise<CheckProofOutput> {
+  const withDescription = attachProvedDescription(result, pinned);
   const config = resolveJevConfig(deps);
-  if (!config.enabled || !pinned) return result;
+  if (!config.enabled || !pinned) return withDescription;
   const jevCheck: JevDescriptionCheck | undefined = await runJevDescriptionCheck({
-    status: result.status,
+    status: withDescription.status,
     checkLeanSource: pinned.artifact.checkHarnessSource,
     anchorSource: pinned.artifact.anchorSource,
     proofSource,
-    kernel: result.kernel,
+    kernel: withDescription.kernel,
     config,
     client: deps.jevClient,
   });
-  return jevCheck ? { ...result, jevCheck } : result;
+  return jevCheck ? { ...withDescription, jevCheck } : withDescription;
 }
 
 const defaultAnchorStore = new DiskAnchorStore();
@@ -311,6 +335,22 @@ export async function checkLeanProof(
  * and bounded Lean-diagnostic repair loop.
  */
 export async function verifyUnit(
+  input: VerifyUnitInput,
+  deps: AgentToolDeps
+): Promise<VerifyUnitOutput> {
+  const verified = await verifyUnitOnce(input, deps);
+  return applyProofModesToVerify(verified, input, deps, (nextInput) =>
+    verifyUnitOnce(
+      {
+        ...nextInput,
+        verificationMode: "current",
+      },
+      deps
+    )
+  );
+}
+
+async function verifyUnitOnce(
   input: VerifyUnitInput,
   deps: AgentToolDeps
 ): Promise<VerifyUnitOutput> {

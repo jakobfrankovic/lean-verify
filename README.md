@@ -21,7 +21,17 @@ Shared pipeline Concepts (see [`docs/pipeline.md`](./docs/pipeline.md)):
 4. **Oracle** — `LeanKernelVerifier` (`lake env lean --json`) + axiom class audit
 5. **Surfaces** — MCP / `--json` CLI / VS Code `languageModelTools`
 
-Optional **JEV description check** (default off): after Lean accepts a proof, the tool writes a plain-language description of the accepted `Check.lean` obligations (precondition, postcondition, frame, axiom-audit assumptions) and asks JEV whether that description matches the proof. The JEV score is not a verification result. Enable with CLI `--jev` or VS Code setting `verifier.jev.enabled`.
+After Lean accepts a proof, the tool always shows a plain description of what was proved. The description comes from the accepted `Check.lean` obligations and the axiom audit, even when JEV is off.
+
+Verification modes (default **current**):
+
+1. `current` — prove and show the proved description. Stop.
+2. `human` — show the proved description next to the wanted description, then stop for the user to decide.
+3. `auto` — change the code, prove again, and compare until the match is close or a stop condition hits (proof fails, match does not improve, or retry limit). Always show the last proved behavior.
+
+Wanted behavior is user-supplied: CLI `--wanted`, VS Code setting `verifier.wantedBehavior`. If it is missing, modes `human` and `auto` say so and fall back to current behavior.
+
+Optional **JEV match** (default off): when on, JEV scores whether the proved description matches the wanted description. The JEV score is not a verification result. Enable with CLI `--jev` or VS Code setting `verifier.jev.enabled`. When JEV is off, both descriptions are still shown and JEV is not called.
 
 Dual agent modes:
 

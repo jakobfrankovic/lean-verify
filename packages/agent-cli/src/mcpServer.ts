@@ -12,9 +12,11 @@ import {
   RealCliLlmProvider,
   RealLeanKernelVerifier,
   RealMfoLeanAnchor,
+  applyProofModesToCheck,
   checkLeanProof,
   extractLeanAnchor,
   jevConfigFromEnv,
+  proofModeConfigFromEnv,
   verifyUnit,
   type AgentToolDeps,
   type CliProviderKind,
@@ -66,13 +68,15 @@ export const MCP_TOOL_DEFINITIONS = [
       properties: {
         anchorId: { type: "string", pattern: "^sha256:[0-9a-f]{64}$" },
         proofSource: { type: "string" },
+        verificationMode: { enum: ["current", "human", "auto"] },
+        wantedDescription: { type: "string" },
       },
     },
   },
   {
     name: "verify_unit",
     description:
-      "One-shot verification of a function or method via MFO -> CLI-LLM -> Lean 4 repair loop (blocked inside nested synthesis subprocesses).",
+      "One-shot verification of a function or method via MFO -> CLI-LLM -> Lean 4 repair loop (blocked inside nested synthesis subprocesses). Modes: current (default), human, auto. A JEV score is never a Verified result.",
     annotations: {
       readOnlyHint: true,
       idempotentHint: false,
@@ -91,6 +95,9 @@ export const MCP_TOOL_DEFINITIONS = [
           items: { enum: ["frame", "noUnhandledExn", "termination", "contract"] },
         },
         maxRepairRounds: { type: "integer", minimum: 1, maximum: 6, default: 3 },
+        verificationMode: { enum: ["current", "human", "auto"], default: "current" },
+        wantedDescription: { type: "string" },
+        autoMaxRetries: { type: "integer", minimum: 0, maximum: 8, default: 3 },
       },
     },
   },
@@ -112,6 +119,7 @@ export function createMcpDeps(workspaceRoot: string): AgentToolDeps {
     anchorStore: new DiskAnchorStore(join(workspaceRoot, ".verifier", "anchors")),
     proofCache: new DiskProofCache(join(workspaceRoot, ".verifier", "cache")),
     jev: jevConfigFromEnv(),
+    proofMode: proofModeConfigFromEnv(),
   };
 }
 
@@ -140,14 +148,29 @@ export async function dispatchMcpTool(
         },
         deps
       );
-    case "check_lean_proof":
-      return checkLeanProof(
+    case "check_lean_proof": {
+      const checked = await checkLeanProof(
         {
           anchorId: String(args.anchorId ?? ""),
           proofSource: String(args.proofSource ?? ""),
         },
         deps
       );
+      return applyProofModesToCheck(
+        checked,
+        {
+          verificationMode:
+            args.verificationMode === "human" ||
+            args.verificationMode === "auto" ||
+            args.verificationMode === "current"
+              ? args.verificationMode
+              : undefined,
+          wantedDescription:
+            args.wantedDescription !== undefined ? String(args.wantedDescription) : undefined,
+        },
+        deps
+      );
+    }
     case "verify_unit":
       return verifyUnit(
         {
@@ -159,6 +182,16 @@ export async function dispatchMcpTool(
           obligations: args.obligations as never,
           maxRepairRounds:
             args.maxRepairRounds !== undefined ? Number(args.maxRepairRounds) : undefined,
+          verificationMode:
+            args.verificationMode === "human" ||
+            args.verificationMode === "auto" ||
+            args.verificationMode === "current"
+              ? args.verificationMode
+              : undefined,
+          wantedDescription:
+            args.wantedDescription !== undefined ? String(args.wantedDescription) : undefined,
+          autoMaxRetries:
+            args.autoMaxRetries !== undefined ? Number(args.autoMaxRetries) : undefined,
         },
         deps
       );
