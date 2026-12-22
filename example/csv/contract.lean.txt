@@ -1,0 +1,3 @@
+(fileText = "\"SI, West\",42\r\n" → o = Anchor.Outcome.ret [["SI, West", "42"]]) ∧
+(fileText = "\"a\"\"b\nq\",\n" → o = Anchor.Outcome.ret [["a\"b\nq", ""]]) ∧
+(fileText = "\"oops" → o = Anchor.Outcome.exn (.generic "unclosed quote"))

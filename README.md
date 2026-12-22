@@ -2,7 +2,11 @@
 
 Language-agnostic **Lean 4** verification monorepo: extract callable units into a **Mathematical Function Object (MFO)**, emit a trusted **Anchor.lean**, synthesize or accept **Proof.lean**, and decide validity only via the Lean kernel + `#print axioms`.
 
-> **Status:** first implementable scaffold. Extraction, Anchor emission, Lake kernel, and CLI-LLM are **stubs with TODOs**. `pnpm install` / `pnpm test` pass smoke tests without Lean installed.
+> Lean checks claims about the extracted model. Review the translation and its assumptions, especially when TypeScript `number` is modeled as an unbounded integer.
+
+## CSV example
+
+[Verify a TypeScript CSV reader](example/csv/README.md) with a supplied Lean contract and proof. The scanner models string iteration, local state and row copies. A successful file read is an explicit assumption, so accepted file-reader proofs receive `SoundnessLimited`. Unsupported scanner patterns stop before proof synthesis.
 
 ## Architecture
 
@@ -25,9 +29,21 @@ After Lean accepts a proof, the tool always shows a plain description of what wa
 
 Verification modes (default **current**):
 
-1. `current` — prove and show the proved description. Stop.
-2. `human` — show the proved description next to the wanted description, then stop for the user to decide.
-3. `auto` — change the code, prove again, and compare until the match is close or a stop condition hits (proof fails, match does not improve, or retry limit). Always show the last proved behavior.
+1. `current` shows the accepted obligations. For pure, loop-free return expressions the default contract includes the actual result expression. Other contracts may establish only a frame or outcome category.
+2. `human` establishes current behavior, then checks a separate contract and shows both for review without editing the file.
+3. `auto` uses the same two checks. If the second proof is incomplete, it can attempt in-memory rewrites. Only a candidate graded `Verified` under the locked contract is written. Similarity never decides acceptance.
+
+### Example
+
+```bash
+node packages/agent-cli/dist/cliMain.js verify example/add.ts --symbol add --mode human --wanted "Return the sum of the two integers"
+```
+
+For a subtraction implementation, the current result includes `a - b`. A translation of the requested sum yields `o = Anchor.Outcome.ret ((a + b))`. The latter determines the final status. A failed proof alone does not establish a counterexample.
+
+The formalizer receives the requirement and parameter names. It returns a restricted integer expression using parameters, integer literals, addition, subtraction, multiplication and less-than conditionals. Unsupported or malformed translations stop verification. The translation can still misunderstand English. Inspect `proofMode.wantedContract` and reuse a reviewed contract with `--formal-spec-post 'o = Anchor.Outcome.ret (a + b)'` in auto mode. Optional `--formal-spec-pre` adds a hypothesis. These inputs are trusted Lean and override generation. A fresh run without an explicit contract may translate again.
+
+`--spec` only hints at a proof. The two-stage flow applies to `verify` and `verify_unit`. A standalone `check` uses its already pinned obligations.
 
 Wanted behavior is user-supplied: CLI `--wanted`, VS Code setting `verifier.wantedBehavior`. If it is missing, modes `human` and `auto` say so and fall back to current behavior.
 

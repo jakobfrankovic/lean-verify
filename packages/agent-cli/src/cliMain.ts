@@ -49,7 +49,7 @@ function usage(): never {
 Verification modes (default: current):
   --mode current        Prove and show the proved description. Stop.
   --mode human          Show the proved description next to the wanted description, then stop for you to decide.
-  --mode auto           Change the code, prove again, and compare until the match is close or a stop condition hits.
+  --mode auto           Keep a rewrite only after Lean verifies the locked contract.
   --wanted TEXT         User-supplied wanted behavior description. Required for human and auto.
   --auto-retries N      Auto-loop retry limit after the first proof (default 3).
 
@@ -61,7 +61,9 @@ Optional JEV match (default off):
                         Also enabled by VERIFIER_JEV_ENABLED=1.
                         When JEV is off, both descriptions are still shown and JEV is not called.
 
-Auto-loop stops: proof fails, the match does not improve, or the retry limit is hit.
+  --formal-spec-post P  Use this trusted Lean postcondition instead of translating --wanted.
+  --formal-spec-pre P   Optional precondition for --formal-spec-post.
+  --spec TEXT           Proof hint only. Use --mode human or auto for intent verification.
 The last proved behavior is always shown.
 
 Exit codes:
@@ -165,7 +167,7 @@ function emitHumanResult(result: CheckProofOutput): void {
       }
     } else {
       process.stdout.write(
-        "JEV is off. Both descriptions are shown. JEV was not called. A local comparison is used only to decide auto-loop stops and is not a Verified result.\n"
+        "JEV is off. Both descriptions are shown. JEV was not called. Local similarity is advisory only.\n"
       );
     }
   }
@@ -266,6 +268,7 @@ async function main(argv: string[]): Promise<void> {
       const obligations = parseRepeat(args, "--obligation") as ObligationKind[];
       const pre = parseFlag(args, "--formal-spec-pre");
       const post = parseFlag(args, "--formal-spec-post");
+      if (pre && !post) throw new Error("--formal-spec-pre requires --formal-spec-post");
       const formalSpec = post ? { pre, post } : undefined;
       const result = await extractLeanAnchor(
         {
@@ -327,6 +330,7 @@ async function main(argv: string[]): Promise<void> {
       const obligations = parseRepeat(args, "--obligation") as ObligationKind[];
       const pre = parseFlag(args, "--formal-spec-pre");
       const post = parseFlag(args, "--formal-spec-post");
+      if (pre && !post) throw new Error("--formal-spec-pre requires --formal-spec-post");
       const formalSpec = post ? { pre, post } : undefined;
       const result = await verifyUnit(
         {

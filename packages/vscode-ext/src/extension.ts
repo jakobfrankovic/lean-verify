@@ -129,6 +129,8 @@ export function activate(context: vscode.ExtensionContext): void {
             ``,
             result.proofMode.comparison.wantedDescription,
             ``,
+            `## Established behavior`,
+            result.proofMode.comparison.provedDescription,
             `## Comparison`,
             ``,
             result.proofMode.comparison.jevCalled

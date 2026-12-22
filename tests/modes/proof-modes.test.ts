@@ -282,7 +282,8 @@ describe("verification modes", () => {
       expect(result.status).toBe("Verified");
       expect(result.proofMode?.awaitingUserDecision).toBe(true);
       expect(result.proofMode?.comparison?.wantedDescription).toContain("clamp x");
-      expect(result.proofMode?.comparison?.provedDescription).toContain("lo ≤ hi");
+      expect(result.proofMode?.comparison?.provedDescription).toContain("if (x < lo) then lo");
+      expect(result.provedDescription).toContain("lo ≤ hi");
       expect(result.proofMode?.comparison?.jevCalled).toBe(false);
       expect(result.proofMode?.comparison?.isVerificationResult).toBe(false);
       expect(jev.wantedCalls).toBe(0);
@@ -291,128 +292,62 @@ describe("verification modes", () => {
     }
   });
 
-  it("auto loop stops when the proof fails and restores the last proved source", async () => {
-    const tmpDir = mkdtempSync(join(tmpdir(), "lv-mode-auto-fail-"));
+  it("a proved explicit contract stops auto even with a low similarity score", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lv-explicit-"));
     try {
-      const file = writeClamp(tmpDir);
-      const kernel = new AcceptingKernel(1);
-      const rewriter = new Rewriter(`/** fixture */
-export function clampNonNeg(x: bigint, lo: bigint, hi: bigint): bigint {
-  return lo;
-}
-`);
-      const deps = makeDeps(tmpDir, {
-        kernel,
-        sourceRewriter: rewriter,
-        wantedMatchClient: new SequenceMatcher([0.1]),
-        proofMode: {
-          mode: "auto",
-          wantedDescription: "unrelated wanted text about billing invoices",
-          autoMaxRetries: 3,
-          localMatchThreshold: 0.9,
-        },
-      });
-      const result = await verifyUnit(
-        {
-          file,
-          symbol: "clampNonNeg",
-          obligations: ["frame", "contract"],
-          formalSpec: {
-            pre: "lo ≤ hi",
-            post: "∃ v, o = Anchor.Outcome.ret v ∧ lo ≤ v ∧ v ≤ hi",
-          },
-          verificationMode: "auto",
-          wantedDescription: "unrelated wanted text about billing invoices",
-        },
-        deps
-      );
-      expect(result.status).toBe("Verified");
-      expect(result.proofMode?.autoLoop?.stopReason).toBe("proofFailed");
-      expect(result.proofMode?.autoLoop?.lastProvedDescription).toContain("Proof.target_contract");
+      const file = writeClamp(dir);
+      const rewriter = new Rewriter("should never be used");
+      const result = await verifyUnit({
+        file, symbol: "clampNonNeg", verificationMode: "auto",
+        wantedDescription: "clamp x", obligations: ["frame"],
+        formalSpec: { pre: "lo ≤ hi", post: "∃ v, o = Anchor.Outcome.ret v ∧ lo ≤ v ∧ v ≤ hi" },
+      }, makeDeps(dir, { sourceRewriter: rewriter, wantedMatchClient: new SequenceMatcher([0]) }));
+      expect(result.proofMode?.wantedContract?.origin).toBe("provided");
+      expect(result.provedDescription).toContain("lo ≤ hi");
+      expect(result.proofMode?.autoLoop?.stopReason).toBe("contractProved");
+      expect(rewriter.calls).toBe(0);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it.each(["retryLimit", "unchanged", "rewriteFailed"])("keeps the original on %s", async reason => {
+    const dir = mkdtempSync(join(tmpdir(), "lv-retry-"));
+    try {
+      const file = writeClamp(dir);
+      const rewriter = new Rewriter(n => reason === "unchanged" ? CLAMP_SOURCE :
+        reason === "rewriteFailed" ? CLAMP_SOURCE.replace("clampNonNeg", "other") :
+        CLAMP_SOURCE.replace("return x;", "return x + " + n + "n;"));
+      const result = await verifyUnit({
+        file, symbol: "clampNonNeg", verificationMode: "auto", autoMaxRetries: 2,
+        maxRepairRounds: 1, wantedDescription: "always return lo",
+        formalSpec: { post: "o = Anchor.Outcome.ret lo" },
+      }, makeDeps(dir, { kernel: new AcceptingKernel(1), sourceRewriter: rewriter,
+        wantedMatchClient: new SequenceMatcher([1]) }));
+      expect(result.status).toBe("IncompleteOrRefuted");
+      expect(result.proofMode?.autoLoop?.stopReason).toBe(reason);
+      expect(rewriter.calls).toBe(reason === "retryLimit" ? 2 : 1);
       expect(readFileSync(file, "utf8")).toBe(CLAMP_SOURCE);
-      expect(rewriter.calls).toBe(1);
-    } finally {
-      rmSync(tmpDir, { recursive: true, force: true });
-    }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
-  it("auto loop stops when the match does not improve", async () => {
-    const tmpDir = mkdtempSync(join(tmpdir(), "lv-mode-auto-flat-"));
+  it("rejects arbitrary Lean from the formalizer before any repair", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lv-unsafe-"));
     try {
-      const file = writeClamp(tmpDir);
-      const rewriter = new Rewriter((n) => `${CLAMP_SOURCE}// rewrite ${n}\n`);
-      const deps = makeDeps(tmpDir, {
-        sourceRewriter: rewriter,
-        wantedMatchClient: new SequenceMatcher([0.2, 0.2]),
-        proofMode: {
-          mode: "auto",
-          wantedDescription: "unrelated wanted text about billing invoices",
-          autoMaxRetries: 3,
-          localMatchThreshold: 0.9,
+      const file = writeClamp(dir);
+      const rewriter = new Rewriter("bad");
+      const llm: CliLlmProvider = {
+        ...goldLlm,
+        async invoke(prompt, token) {
+          return prompt.startsWith("Translate")
+            ? { rawStdout: '"True := by trivial"', leanModuleSource: "" }
+            : goldLlm.invoke(prompt, token);
         },
-      });
-      const result = await verifyUnit(
-        {
-          file,
-          symbol: "clampNonNeg",
-          obligations: ["frame", "contract"],
-          formalSpec: {
-            pre: "lo ≤ hi",
-            post: "∃ v, o = Anchor.Outcome.ret v ∧ lo ≤ v ∧ v ≤ hi",
-          },
-          verificationMode: "auto",
-          wantedDescription: "unrelated wanted text about billing invoices",
-          autoMaxRetries: 3,
-        },
-        deps
-      );
-      expect(result.status).toBe("Verified");
-      expect(result.proofMode?.autoLoop?.stopReason).toBe("matchDidNotImprove");
-      expect(result.proofMode?.autoLoop?.roundsUsed).toBe(1);
-      expect(result.provedDescription).toContain("Check.lean");
-    } finally {
-      rmSync(tmpDir, { recursive: true, force: true });
-    }
-  });
-
-  it("auto loop stops when the retry limit is hit", async () => {
-    const tmpDir = mkdtempSync(join(tmpdir(), "lv-mode-auto-limit-"));
-    try {
-      const file = writeClamp(tmpDir);
-      const rewriter = new Rewriter((n) => `${CLAMP_SOURCE}// rewrite ${n}\n`);
-      const deps = makeDeps(tmpDir, {
-        sourceRewriter: rewriter,
-        wantedMatchClient: new SequenceMatcher([0.1, 0.2, 0.3]),
-        proofMode: {
-          mode: "auto",
-          wantedDescription: "unrelated wanted text about billing invoices",
-          autoMaxRetries: 2,
-          localMatchThreshold: 0.9,
-        },
-      });
-      const result = await verifyUnit(
-        {
-          file,
-          symbol: "clampNonNeg",
-          obligations: ["frame", "contract"],
-          formalSpec: {
-            pre: "lo ≤ hi",
-            post: "∃ v, o = Anchor.Outcome.ret v ∧ lo ≤ v ∧ v ≤ hi",
-          },
-          verificationMode: "auto",
-          wantedDescription: "unrelated wanted text about billing invoices",
-          autoMaxRetries: 2,
-        },
-        deps
-      );
-      expect(result.status).toBe("Verified");
-      expect(result.proofMode?.autoLoop?.stopReason).toBe("retryLimit");
-      expect(result.proofMode?.autoLoop?.roundsUsed).toBe(2);
-      expect(rewriter.calls).toBe(2);
-      expect(result.proofMode?.autoLoop?.lastProvedDescription).toContain("Proof.target_contract");
-    } finally {
-      rmSync(tmpDir, { recursive: true, force: true });
-    }
+      };
+      await expect(verifyUnit({
+        file, symbol: "clampNonNeg", verificationMode: "auto", wantedDescription: "clamp x",
+      }, makeDeps(dir, { llm, sourceRewriter: rewriter }))).rejects.toThrow("Unsupported wanted");
+      expect(rewriter.calls).toBe(0);
+      expect(readFileSync(file, "utf8")).toBe(CLAMP_SOURCE);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
   it("when JEV is on, a wanted-match score is never treated as Verified", async () => {
