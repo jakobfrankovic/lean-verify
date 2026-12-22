@@ -6,6 +6,9 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { CheckProofOutput, VerifyUnitInput, VerifyUnitOutput } from "../agentTools/types.js";
+import type { MathFunctionObject } from "../extraction/mathIr.js";
+import type { FormalSpecInput } from "../lean/mfoLeanAnchor.js";
+import { formalizeWanted, requireIntegerFunction } from "./wantedContract.js";
 import { RealAstHost, detectLanguageId } from "../extraction/treeSitterHost.js";
 import { jevConfigFromEnv } from "../jev/config.js";
 import { HttpJevClient, JevUnreachableError } from "../jev/jevClient.js";
@@ -37,7 +40,7 @@ export interface ProofModeDeps {
 const WANTED_MISSING_MESSAGE =
   "No wanted behavior description was supplied. Modes human and auto need a user-supplied wanted description. Showing the current proved behavior only.";
 
-function resolveModeConfig(
+export function resolveModeConfig(
   input: {
     readonly verificationMode?: ProofModeConfig["mode"];
     readonly wantedDescription?: string;
@@ -217,7 +220,12 @@ export async function applyProofModesToVerify(
   initial: VerifyUnitOutput,
   input: VerifyUnitInput,
   deps: ProofModeDeps,
-  reverify: (nextInput: VerifyUnitInput) => Promise<VerifyUnitOutput>
+  run?: {
+    original: string;
+    mfo: MathFunctionObject;
+    extract(source: string): Promise<MathFunctionObject>;
+    verify(candidate: MathFunctionObject, spec: FormalSpecInput): Promise<VerifyUnitOutput>;
+  }
 ): Promise<VerifyUnitOutput> {
   const config = resolveModeConfig(input, deps);
 
@@ -257,151 +265,108 @@ export async function applyProofModesToVerify(
     };
   }
 
-  let scored = await scoreComparison({
-    provedDescription: initial.provedDescription,
-    wantedDescription: config.wantedDescription,
-    deps,
-  });
-
-  if (config.mode === "human") {
-    return {
-      ...initial,
-      proofMode: currentOutcome({
-        mode: "human",
-        awaitingUserDecision: true,
-        comparison: scored.comparison,
-        message:
-          scored.error ??
-          "Human-in-the-loop: compare the proved description with the wanted description, then decide whether to accept this result.",
-      }),
-    };
-  }
-
-  const scores: number[] = [];
-  if (scored.comparison.matchScore !== null) scores.push(scored.comparison.matchScore);
-
-  if (scored.comparison.matched) {
-    return {
-      ...initial,
-      proofMode: currentOutcome({
-        mode: "auto",
-        comparison: scored.comparison,
-        autoLoop: {
-          roundsUsed: 0,
-          stopReason: "matchClose",
-          lastProvedDescription: initial.provedDescription,
-          scores,
-        },
-        message:
-          scored.error ??
-          "Auto loop stopped because the proved description is already close to the wanted description.",
-      }),
-    };
-  }
-
+  if (!run) throw new Error("Wanted verification requires a source snapshot");
+  const wanted = config.wantedDescription;
+  const spec = Object.freeze(input.formalSpec
+    ? { ...input.formalSpec }
+    : await formalizeWanted(wanted, run.mfo, deps.llm));
+  const origin = input.formalSpec ? "provided" : "generated";
+  const first = await run.verify(run.mfo, spec);
   const filePath = resolveTargetPath(input.file, deps.workspaceRoot);
-  let lastProved = initial;
-  let lastSource = readFileSync(filePath, "utf8");
-  let previousScore = scored.comparison.matchScore;
+  let result = first;
+  let description = initial.provedDescription;
   let roundsUsed = 0;
-  let stopReason: AutoLoopStopReason = "retryLimit";
-  let lastComparison = scored.comparison;
+  let stopReason: AutoLoopStopReason = first.status === "Verified" ? "contractProved" : "proofFailed";
 
-  const rewriter = deps.sourceRewriter ?? new LlmSourceRewriter(deps.llm);
-  const host = new RealAstHost();
-
-  for (let round = 1; round <= config.autoMaxRetries; round++) {
-    roundsUsed = round;
+  if (config.mode === "auto" && first.status === "IncompleteOrRefuted") {
+    const rewriter = deps.sourceRewriter ?? new LlmSourceRewriter(deps.llm);
     const languageId = detectLanguageId(filePath);
-    const currentSource = readFileSync(filePath, "utf8");
-    let functionSource = currentSource;
-    try {
-      const unit = await host.extractCallable({
-        filePath,
-        sourceText: currentSource,
-        languageId,
-        symbol: input.symbol,
-        line: input.line,
-      });
-      functionSource = sliceSourceSpan(currentSource, unit.span);
-    } catch {
-      functionSource = currentSource;
-    }
-
-    let rewritten: string;
-    try {
-      rewritten = await rewriter.rewrite({
-        filePath,
-        languageId,
-        currentSource,
-        functionSource,
-        wantedDescription: config.wantedDescription,
-        provedDescription: lastProved.provedDescription ?? "",
-      });
-    } catch {
-      stopReason = "rewriteFailed";
-      writeFileSync(filePath, lastSource, "utf8");
-      break;
-    }
-
-    if (!rewritten.trim() || rewritten === currentSource) {
-      stopReason = "matchDidNotImprove";
-      writeFileSync(filePath, lastSource, "utf8");
-      break;
-    }
-
-    writeFileSync(filePath, rewritten, "utf8");
-    const next = await reverify(input);
-
-    if (!isAcceptedKernelStatus(next.status) || !next.provedDescription) {
-      stopReason = "proofFailed";
-      writeFileSync(filePath, lastSource, "utf8");
-      break;
-    }
-
-    lastProved = next;
-    lastSource = rewritten;
-    scored = await scoreComparison({
-      provedDescription: next.provedDescription,
-      wantedDescription: config.wantedDescription,
-      deps,
+    const host = new RealAstHost();
+    const parse = (sourceText: string) => host.extractCallable({
+      filePath, languageId, sourceText, symbol: input.symbol, line: input.line,
     });
-    lastComparison = scored.comparison;
-    if (scored.comparison.matchScore !== null) scores.push(scored.comparison.matchScore);
-
-    if (scored.comparison.matched) {
-      stopReason = "matchClose";
-      break;
-    }
-
-    const improved =
-      scored.comparison.matchScore !== null &&
-      previousScore !== null &&
-      scored.comparison.matchScore > previousScore;
-    if (!improved) {
-      stopReason = "matchDidNotImprove";
-      break;
-    }
-    previousScore = scored.comparison.matchScore;
-    if (round === config.autoMaxRetries) {
-      stopReason = "retryLimit";
+    const unit = await parse(run.original);
+    const functionSource = sliceSourceSpan(run.original, unit.span);
+    const outside = (source: string, span: typeof unit.span) => {
+      const lines = source.split(/\r?\n/);
+      const offset = (line: number, column: number) =>
+        lines.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0) + column - 1;
+      const normalized = lines.join("\n");
+      return [
+        normalized.slice(0, offset(span.startLine, span.startColumn)),
+        normalized.slice(offset(span.endLine, span.endColumn)),
+      ];
+    };
+    const [prefix, suffix] = outside(run.original, unit.span);
+    const signature = (m: MathFunctionObject) => JSON.stringify([
+      m.displayName, m.inputs.receiver, m.inputs.params.map(p => [p.originalName, p.sort]),
+      m.codomain.returnSort, m.arithmeticProfile,
+    ]);
+    stopReason = "retryLimit";
+    let previous = run.original;
+    for (let round = 1; round <= Math.min(config.autoMaxRetries, 8); round++) {
+      roundsUsed = round;
+      let rewritten: string;
+      let candidate: MathFunctionObject;
+      try {
+        rewritten = await rewriter.rewrite({
+          filePath, languageId, currentSource: run.original, functionSource,
+          wantedDescription: wanted + "\nLocked contract: " + JSON.stringify(spec),
+          provedDescription: initial.provedDescription,
+        });
+        if (!rewritten.trim() || rewritten === previous || rewritten === run.original) {
+          stopReason = "unchanged";
+          break;
+        }
+        const proposed = await parse(rewritten);
+        const [before, after] = outside(rewritten, proposed.span);
+        if (before !== prefix || after !== suffix) throw new Error("Changes outside target");
+        previous = rewritten;
+        candidate = await run.extract(rewritten);
+        if (signature(candidate) !== signature(run.mfo)) throw new Error("Changed signature");
+        if (!input.formalSpec) requireIntegerFunction(candidate);
+      } catch {
+        stopReason = "rewriteFailed";
+        break;
+      }
+      const checked = await run.verify(candidate, spec);
+      if (checked.status === "Verified") {
+        if (readFileSync(filePath, "utf8") !== run.original) {
+          throw new Error("Source changed during verification. Refusing to overwrite.");
+        }
+        writeFileSync(filePath, rewritten, "utf8");
+        result = checked;
+        description = checked.provedDescription ?? "";
+        stopReason = "contractProved";
+        break;
+      }
+      if (checked.status !== "IncompleteOrRefuted") {
+        stopReason = "proofFailed";
+        break;
+      }
     }
   }
 
+  if (result === first && readFileSync(filePath, "utf8") !== run.original) {
+    throw new Error("Source changed during verification. Run again.");
+  }
+  const scored = await scoreComparison({
+    provedDescription: description, wantedDescription: wanted, deps,
+  });
+  const message = [
+    `Locked ${origin} contract: ${JSON.stringify(spec)}. Lean result: ${result.status}.`,
+    "Review the translation against your intent. Similarity is advisory only.",
+    scored.error,
+  ].filter(Boolean).join(" ");
   return {
-    ...lastProved,
-    proofMode: currentOutcome({
-      mode: "auto",
-      comparison: lastComparison,
-      autoLoop: {
-        roundsUsed,
-        stopReason,
-        lastProvedDescription: lastProved.provedDescription,
-        scores,
-      },
-      message:
-        scored.error ??
-        `Auto loop stopped (${stopReason}). Last proved behavior is shown. A match score is not a Verified result.`,
-    }),
+    ...result,
+    proofMode: {
+      ...currentOutcome({ mode: config.mode, message, comparison: scored.comparison,
+        awaitingUserDecision: config.mode === "human" }),
+      wantedContract: { origin, ...spec, status: result.status },
+      autoLoop: config.mode === "auto" ? {
+        roundsUsed, stopReason, lastProvedDescription: description, scores: [],
+      } : undefined,
+    },
   };
 }

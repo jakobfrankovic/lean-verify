@@ -140,7 +140,7 @@
           "enumDescriptions": [
             "Prove and show the proved description. Stop.",
             "Show the proved description next to the wanted behavior, then stop for you to decide.",
-            "Change the code, prove again, and compare until the match is close or a retry limit is hit."
+            "Keep a rewrite only when Lean verifies the locked contract."
           ],
           "description": "Verification mode. Default is current. Lean remains the only source of a Verified result."
         },
@@ -152,7 +152,7 @@
         "verifier.autoLoop.maxRetries": {
           "type": "number",
           "default": 3,
-          "description": "Auto-loop retry limit after the first proof. The loop also stops if the proof fails or the match does not improve. The last proved behavior is always shown."
+          "description": "Auto-loop retry limit after the first proof. Failed candidates are discarded. The last proved behavior is always shown."
         }
       }
     }

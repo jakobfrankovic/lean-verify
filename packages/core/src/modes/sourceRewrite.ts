@@ -27,6 +27,7 @@ export function extractRewrittenSource(rawStdout: string, languageId: string): s
 export function buildSourceRewritePrompt(input: SourceRewriteRequest): string {
   return [
     "Rewrite the source so the function's behavior matches the wanted description.",
+    "Preserve the signature and all text outside the target function. Do not edit files directly.",
     "Return ONLY the complete updated source file in a single fenced code block.",
     "Do not claim the code is verified. Lean will check the result separately.",
     "",

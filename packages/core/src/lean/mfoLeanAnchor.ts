@@ -181,9 +181,9 @@ function emitVal(term: SsaTerm, ctx: EmitCtx): string {
       return leanIdent(term.symbol);
     }
     case "Select":
-      return `(select ${emitVal(term.map, ctx)} ${emitVal(term.key, ctx)})`;
+      return `(Anchor.select ${emitVal(term.map, ctx)} ${emitVal(term.key, ctx)})`;
     case "Store":
-      return `(store ${emitVal(term.map, ctx)} ${emitVal(term.key, ctx)} ${emitVal(term.value, ctx)})`;
+      return `(Anchor.store ${emitVal(term.map, ctx)} ${emitVal(term.key, ctx)} ${emitVal(term.value, ctx)})`;
     case "Ite":
       return `(if ${emitProp(term.cond, ctx)} then ${emitVal(term.thenTerm, ctx)} else ${emitVal(term.elseTerm, ctx)})`;
     case "App": {
@@ -206,7 +206,7 @@ function emitVal(term: SsaTerm, ctx: EmitCtx): string {
         case "len":
           return `((${emitVal(args[0]!, ctx)}.length : Int))`;
         case "seq_get":
-          return `(listGetD ${emitVal(args[0]!, ctx)} ${emitVal(args[1]!, ctx)})`;
+          return `(Anchor.listGetD ${emitVal(args[0]!, ctx)} ${emitVal(args[1]!, ctx)})`;
         case "eq":
         case "ne":
         case "lt":
@@ -436,8 +436,9 @@ export class RealMfoLeanAnchor implements MfoLeanAnchor {
   ): LeanAnchorArtifact {
     const mfo = unit.mfo;
     const symName = leanIdent(mfo.displayName);
-    const obligations =
-      targetObligationIds.length > 0 ? targetObligationIds : ["frame", "contract"];
+    const obligations = new Set(targetObligationIds.length ? targetObligationIds : ["frame", "contract"]);
+    // A caller selecting only "frame" must never silently bypass a supplied spec.
+    if (formalSpec) obligations.add("contract");
 
     const provenanceIndex: Record<string, string> = {};
     const defKey = `def_${mfo.displayName.replace(/[^A-Za-z0-9_]/g, "_")}`;
@@ -668,6 +669,7 @@ export class RealMfoLeanAnchor implements MfoLeanAnchor {
       mfo.behavior.transitions.every((t) => t.outcome.channel === "Ret") &&
       assumptionAxioms.length === 0;
 
+    let pureExpression: string | undefined;
     if (isPureFunc) {
       const clauses = mfo.behavior.transitions;
       let expr =
@@ -683,6 +685,7 @@ export class RealMfoLeanAnchor implements MfoLeanAnchor {
         const cond = emitProp(cl.pathCondition, ctx);
         expr = `(if ${cond} then ${val} else ${expr})`;
       }
+      pureExpression = expr;
       lines.push(`def ${symName} ${inputParamDecls.join(" ")} : ${retLeanType} :=`);
       lines.push(`  ${expr}`);
       lines.push(``);
@@ -743,8 +746,8 @@ export class RealMfoLeanAnchor implements MfoLeanAnchor {
         if (formalSpec) {
           const pre = formalSpec.pre ? `(${formalSpec.pre}) → ` : "";
           sig = `∀ ${qHeader}(s0 s' : Anchor.State) (o : Anchor.Outcome ${qRetType} Anchor.Err), ${pre}${rCall} → (${formalSpec.post})`;
-        } else if (isPureFunc) {
-          sig = `∀ ${qHeader}(s0 s' : Anchor.State) (o : Anchor.Outcome ${qRetType} Anchor.Err), ${rCall} → o = Anchor.Outcome.ret (Anchor.${symName} ${inputParamNames.join(" ")}) ∧ s' = s0`;
+        } else if (pureExpression !== undefined) {
+          sig = `∀ ${qHeader}(s0 s' : Anchor.State) (o : Anchor.Outcome ${qRetType} Anchor.Err), ${rCall} → o = Anchor.Outcome.ret (${pureExpression}) ∧ s' = s0`;
         } else {
           sig = `∀ ${qHeader}(s0 s' : Anchor.State) (o : Anchor.Outcome ${qRetType} Anchor.Err), ${rCall} → ((∃ v, o = Anchor.Outcome.ret v) ∨ (∃ e, o = Anchor.Outcome.exn e))`;
         }

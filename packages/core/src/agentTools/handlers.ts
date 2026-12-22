@@ -4,7 +4,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   DiskProofCache,
@@ -19,6 +19,8 @@ import {
 import {
   HeadlessNoopEnricher,
   extractMfoFromFile,
+  detectLanguageId,
+  extractMfoFromSource,
   type SemanticEnricherPort,
 } from "../extraction/treeSitterHost.js";
 import {
@@ -44,7 +46,7 @@ import { jevConfigFromEnv } from "../jev/config.js";
 import { generateProofDescription } from "../jev/proofDescription.js";
 import { isAcceptedKernelStatus, runJevDescriptionCheck } from "../jev/runDescriptionCheck.js";
 import type { JevCheckConfig, JevClient, JevDescriptionCheck } from "../jev/types.js";
-import { applyProofModesToVerify } from "../modes/applyModes.js";
+import { applyProofModesToVerify, resolveModeConfig } from "../modes/applyModes.js";
 import type { ProofModeConfig, SourceRewriter, WantedMatchClient } from "../modes/types.js";
 import type {
   CheckProofInput,
@@ -338,16 +340,32 @@ export async function verifyUnit(
   input: VerifyUnitInput,
   deps: AgentToolDeps
 ): Promise<VerifyUnitOutput> {
-  const verified = await verifyUnitOnce(input, deps);
-  return applyProofModesToVerify(verified, input, deps, (nextInput) =>
-    verifyUnitOnce(
-      {
-        ...nextInput,
-        verificationMode: "current",
-      },
-      deps
-    )
+  const config = resolveModeConfig(input, deps);
+  if (config.mode === "current" || !config.wantedDescription) {
+    const result = await verifyUnitOnce(input, deps);
+    return applyProofModesToVerify(result, input, deps);
+  }
+
+  // Snapshot once. Neither stage nor any rejected candidate should change the file.
+  const filePath = resolveTargetPath(input.file, deps.workspaceRoot);
+  const original = readFileSync(filePath, "utf8");
+  const extract = (sourceText: string) => extractMfoFromSource({
+    filePath, sourceText, languageId: detectLanguageId(filePath),
+    symbol: input.symbol, line: input.line,
+  }, deps.enricher);
+  const mfo = deps.resolveMfo ? await deps.resolveMfo(input) : await extract(original);
+  const obligations = Array.from(new Set([...(input.obligations ?? ["frame" as const]), "contract" as const]));
+  const initial = await verifyUnitOnce(
+    { ...input, obligations, formalSpec: undefined },
+    { ...deps, resolveMfo: async () => mfo }
   );
+  return applyProofModesToVerify(initial, input, deps, {
+    original, mfo, extract,
+    verify: (candidate, formalSpec) => verifyUnitOnce(
+      { ...input, obligations, formalSpec, verificationMode: "current" },
+      { ...deps, resolveMfo: async () => candidate }
+    ),
+  });
 }
 
 async function verifyUnitOnce(
