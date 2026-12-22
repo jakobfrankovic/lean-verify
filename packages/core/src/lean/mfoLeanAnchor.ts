@@ -1,3 +1,4 @@
+import { emitScanner } from "./textScanner.js";
 /**
  * Deterministic MFO → Anchor.lean / Check.lean emitter & content-addressed disk store.
  * Spec: cli-llm-lean-verification.md §2
@@ -435,6 +436,8 @@ export class RealMfoLeanAnchor implements MfoLeanAnchor {
     formalSpec?: FormalSpecInput
   ): LeanAnchorArtifact {
     const mfo = unit.mfo;
+    const scanner = mfo.textScanner;
+    if (scanner?.kind === "unsupported") throw new Error(scanner.diagnostic);
     const symName = leanIdent(mfo.displayName);
     const obligations = new Set(targetObligationIds.length ? targetObligationIds : ["frame", "contract"]);
     // A caller selecting only "frame" must never silently bypass a supplied spec.
@@ -480,6 +483,11 @@ export class RealMfoLeanAnchor implements MfoLeanAnchor {
       varMap.set(p.originalName, pName);
     }
 
+    if (scanner?.fileRead) {
+      if (inputParamNames.includes("fileText")) throw new Error("Reserved scanner parameter fileText");
+      inputParamDecls.push("(fileText : String)");
+      inputParamNames.push("fileText");
+    }
     const callParamDecls: string[] = [];
     const callParamNames: string[] = [];
     for (const c of uniqueCallees) {
@@ -495,7 +503,8 @@ export class RealMfoLeanAnchor implements MfoLeanAnchor {
 
     const allParamDecls = [...inputParamDecls, ...callParamDecls];
     const allParamNames = [...inputParamNames, ...callParamNames];
-    const retLeanType = sortToLean(mfo.codomain.returnSort);
+    const rawReturn = sortToLean(mfo.codomain.returnSort);
+    const retLeanType = scanner ? `(${rawReturn})` : rawReturn;
 
     const ctx: EmitCtx = { varMap, calleeParamNames, errorTags };
 
@@ -552,7 +561,10 @@ export class RealMfoLeanAnchor implements MfoLeanAnchor {
 
     // MfoAssumptions (Class 2 axioms)
     const assumptionAxioms: string[] = [];
-    if (mfo.soundness.explicitAssumptions.length > 0 || mfo.soundness.havocNodes.length > 0) {
+    // File contents are a quantified input. Never add an uninhabited premise to R.
+    if (scanner?.fileRead) {
+      lines.push("-- Conditional on successful UTF-8 read. fileText denotes the decoded contents.");
+    } else if (mfo.soundness.explicitAssumptions.length > 0 || mfo.soundness.havocNodes.length > 0) {
       lines.push(`namespace MfoAssumptions`);
       for (const assumption of mfo.soundness.explicitAssumptions) {
         const axName = `assumed_${leanIdent(assumption)}`;
@@ -691,6 +703,13 @@ export class RealMfoLeanAnchor implements MfoLeanAnchor {
       lines.push(``);
     }
 
+    const scanCall = `scan_${symName} ${inputParamNames.join(" ")}`;
+    if (scanner) {
+      const args = inputParamNames.map((_, i) => `(v${i} : String)`).join(" ");
+      lines.push(`def scan_${symName} ${args} : Outcome ${retLeanType} Err := Id.run do`);
+      lines.push(emitScanner(scanner.statements), "");
+    }
+
     // Canonical Transition Relation R_<sym>
     const clauseExprs: string[] = [];
     for (const cl of mfo.behavior.transitions) {
@@ -710,7 +729,9 @@ export class RealMfoLeanAnchor implements MfoLeanAnchor {
     lines.push(
       `def R_${symName} ${declHeader}(s0 : State) (o : Outcome ${retLeanType} Err) (s' : State) : Prop :=`
     );
-    if (clauseExprs.length === 0) {
+    if (scanner) {
+      lines.push(`  o = ${scanCall} ∧ s' = s0`);
+    } else if (clauseExprs.length === 0) {
       lines.push(`  ${assumptionPrefix}s' = s0${assumptionSuffix}`);
     } else {
       lines.push(`  ${assumptionPrefix}${clauseExprs.join(" ∨\n  ")}${assumptionSuffix}`);
@@ -746,6 +767,8 @@ export class RealMfoLeanAnchor implements MfoLeanAnchor {
         if (formalSpec) {
           const pre = formalSpec.pre ? `(${formalSpec.pre}) → ` : "";
           sig = `∀ ${qHeader}(s0 s' : Anchor.State) (o : Anchor.Outcome ${qRetType} Anchor.Err), ${pre}${rCall} → (${formalSpec.post})`;
+        } else if (scanner) {
+          sig = `∀ ${qHeader}(s0 s' : Anchor.State) (o : Anchor.Outcome ${qRetType} Anchor.Err), ${rCall} → o = Anchor.${scanCall} ∧ s' = s0`;
         } else if (pureExpression !== undefined) {
           sig = `∀ ${qHeader}(s0 s' : Anchor.State) (o : Anchor.Outcome ${qRetType} Anchor.Err), ${rCall} → o = Anchor.Outcome.ret (${pureExpression}) ∧ s' = s0`;
         } else {

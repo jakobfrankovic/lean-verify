@@ -4,6 +4,10 @@ Language-agnostic **Lean 4** verification monorepo: extract callable units into 
 
 > Lean checks claims about the extracted model. Review the translation and its assumptions, especially when TypeScript `number` is modeled as an unbounded integer.
 
+## CSV example
+
+[Verify a TypeScript CSV reader](example/csv/README.md) with a supplied Lean contract and proof. The scanner models string iteration, local state and row copies. A successful file read is an explicit assumption, so accepted file-reader proofs receive `SoundnessLimited`. Unsupported scanner patterns stop before proof synthesis.
+
 ## Architecture
 
 ```

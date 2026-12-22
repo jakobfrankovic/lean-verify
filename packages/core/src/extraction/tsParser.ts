@@ -4,6 +4,7 @@
  */
 
 import ts from "typescript";
+import { extractTextScanner, READ_ASSUMPTION } from "./textScanner.js";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 import type {
@@ -1027,7 +1028,8 @@ export function extractTypeScriptCallable(req: TsExtractRequest): CoreCallableUn
   }
 
   const returnSort = mapTsTypeNode(selected.node.type);
-  const body = selected.node.body ? lowerer.lowerBlock(selected.node.body) : [];
+  const textScanner = extractTextScanner(sf, selected.node);
+  const body = !textScanner && selected.node.body ? lowerer.lowerBlock(selected.node.body) : [];
 
   return {
     symbolId: asSymbolId(selected.qualifiedName),
@@ -1043,7 +1045,8 @@ export function extractTypeScriptCallable(req: TsExtractRequest): CoreCallableUn
       divByZeroMode: "Exn",
     },
     classFields: selected.classFields,
-    explicitAssumptions: [],
+    textScanner,
+    explicitAssumptions: textScanner?.kind === "scanner" && textScanner.fileRead ? [READ_ASSUMPTION] : [],
     body,
   };
 }

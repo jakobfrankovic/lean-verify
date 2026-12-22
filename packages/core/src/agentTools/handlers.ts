@@ -85,7 +85,7 @@ function resolveJevConfig(deps: AgentToolDeps): JevCheckConfig {
 
 function attachProvedDescription(
   result: CheckProofOutput,
-  pinned: { artifact: { checkHarnessSource: string; anchorSource: string } } | undefined
+  pinned: { mfo: MathFunctionObject; artifact: { checkHarnessSource: string; anchorSource: string } } | undefined
 ): CheckProofOutput {
   if (!pinned || !isAcceptedKernelStatus(result.status)) return result;
   const facts = extractCheckFacts({
@@ -93,13 +93,15 @@ function attachProvedDescription(
     anchorSource: pinned.artifact.anchorSource,
     kernel: result.kernel,
   });
-  return { ...result, provedDescription: generateProofDescription(facts, 0) };
+  const assumptions = pinned.mfo.soundness.explicitAssumptions;
+  const prefix = assumptions.length ? "Model assumptions: " + assumptions.join(", ") + "\n" : "";
+  return { ...result, provedDescription: prefix + generateProofDescription(facts, 0) };
 }
 
 async function attachJevCheckIfEnabled(
   result: CheckProofOutput,
   proofSource: string,
-  pinned: { artifact: { checkHarnessSource: string; anchorSource: string } } | undefined,
+  pinned: { mfo: MathFunctionObject; artifact: { checkHarnessSource: string; anchorSource: string } } | undefined,
   deps: AgentToolDeps
 ): Promise<CheckProofOutput> {
   const withDescription = attachProvedDescription(result, pinned);
@@ -288,7 +290,7 @@ export async function checkLeanProof(
     (ax) => ax !== "sorryAx"
   );
   const status: CheckProofOutput["status"] = kernel.typechecked
-    ? kernel.triggeredMfoAssumptions.length > 0
+    ? kernel.triggeredMfoAssumptions.length > 0 || pinned.mfo.soundness.grade !== "Exact"
       ? "SoundnessLimited"
       : "Verified"
     : hasNonSorryUnauthorized
@@ -444,7 +446,7 @@ async function verifyUnitOnce(
     if (cached && (cached.status === "Verified" || cached.status === "SoundnessLimited")) {
       const cachedResult = await attachJevCheckIfEnabled(
         {
-          status: cached.status,
+          status: pinned.mfo.soundness.grade === "Exact" ? cached.status : "SoundnessLimited",
           anchorId: extracted.anchorId,
           cacheHit: true,
           kernel: {

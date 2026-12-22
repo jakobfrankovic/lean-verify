@@ -21,6 +21,9 @@ function render(node: unknown, params: string[], depth = 0): string {
 }
 
 export function requireIntegerFunction(mfo: MathFunctionObject): void {
+  if (mfo.textScanner) {
+    throw new Error("Text scanners need a Lean postcondition. Use --formal-spec-post with the example/csv contract.");
+  }
   const names = mfo.inputs.params.map(p => leanIdent(p.originalName));
   if (mfo.soundness.grade !== "Exact" || mfo.inputs.receiver || mfo.inputs.captures.length ||
       mfo.inputs.params.some(p => p.sort.kind !== "Int") ||

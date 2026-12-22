@@ -824,9 +824,12 @@ export function lowerCoreToMfo(unit: CoreCallableUnit): MathFunctionObject {
     .sort()
     .map((f) => ({ kind: "FieldRegion", field: asSymbolId(f) }));
 
+  if (unit.textScanner?.kind === "unsupported") {
+    havocNodes.push({ nodeId: asNodeId("scanner"), reason: "UnsupportedConstruct", span: unit.span });
+  }
   const explicitAssumptions = unit.explicitAssumptions ?? [];
   const soundness: SoundnessEnvelope = {
-    grade:
+    grade: unit.textScanner?.kind === "unsupported" ? "Unsupported" :
       havocNodes.length > 0
         ? "SoundOverApprox"
         : explicitAssumptions.length > 0
@@ -837,6 +840,7 @@ export function lowerCoreToMfo(unit: CoreCallableUnit): MathFunctionObject {
   };
 
   return {
+    textScanner: unit.textScanner,
     schemaVersion: "1.0",
     symbolId: unit.symbolId,
     displayName: unit.displayName,
@@ -865,7 +869,7 @@ export function lowerCoreToMfo(unit: CoreCallableUnit): MathFunctionObject {
       ssaBindings,
       loops,
       calls,
-      transitions,
+      transitions: unit.textScanner ? [] : transitions,
     },
     soundness,
     sourceMap,
