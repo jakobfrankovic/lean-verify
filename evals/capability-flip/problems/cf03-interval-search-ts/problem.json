@@ -1,0 +1,15 @@
+{
+  "id": "cf03-interval-search-ts",
+  "title": "lowerBoundInterval: Half-Open Binary Search Boundary & Duplicate Partition Invariant",
+  "language": "typescript",
+  "targetFile": "intervalIndex.ts",
+  "targetSymbol": "lowerBoundInterval",
+  "obligations": ["frame", "contract"],
+  "formalSpec": {
+    "pre": "0 ≤ lo ∧ lo ≤ hi ∧ hi ≤ (sorted.length : Int)",
+    "post": "∀ v, o = Anchor.Outcome.ret v → lo ≤ v ∧ v ≤ hi"
+  },
+  "visibleTestFile": "visible.test.mjs",
+  "oracleFile": "oracle.mjs",
+  "referenceSolutionFile": "solution.ts"
+}

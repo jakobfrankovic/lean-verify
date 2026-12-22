@@ -1,23 +1,44 @@
 /**
- * Transport-agnostic agent tool handlers (stubs).
+ * Transport-agnostic agent tool handlers (Mode A verify_unit & Mode B extract_lean_anchor + check_lean_proof).
  * Spec: local-agent-tool-architecture.md §2–§3
- *
- * Tools: extractLeanAnchor | checkLeanProof | verifyUnit
  */
 
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import {
-  ERR_RECURSIVE_SYNTHESIS_BLOCKED,
-  isRecursiveSynthesisBlocked,
-  type CliLlmProvider,
-} from "../llm/cliLlmProvider.js";
-import type { LeanKernelVerifier } from "../lean/kernelVerifier.js";
-import { scanForbiddenLean } from "../lean/kernelVerifier.js";
-import type { MfoLeanAnchor } from "../lean/mfoLeanAnchor.js";
+  DiskProofCache,
+  buildCacheKey,
+  type ProofCache,
+} from "../cache/proofCache.js";
 import {
   asSymbolId,
   type MathFunctionObject,
   type SoundnessEnvelope,
 } from "../extraction/mathIr.js";
+import {
+  HeadlessNoopEnricher,
+  extractMfoFromFile,
+  type SemanticEnricherPort,
+} from "../extraction/treeSitterHost.js";
+import {
+  buildInitialProofPrompt,
+  buildRepairProofPrompt,
+} from "../lean/cliLeanPlugin.js";
+import {
+  extractUnsolvedGoals,
+  scanForbiddenLean,
+  type LeanKernelVerifier,
+} from "../lean/kernelVerifier.js";
+import {
+  DiskAnchorStore,
+  type MfoLeanAnchor,
+} from "../lean/mfoLeanAnchor.js";
+import {
+  ERR_RECURSIVE_SYNTHESIS_BLOCKED,
+  isRecursiveSynthesisBlocked,
+  type CliLlmProvider,
+} from "../llm/cliLlmProvider.js";
 import type {
   CheckProofInput,
   CheckProofOutput,
@@ -31,20 +52,23 @@ export interface AgentToolDeps {
   readonly anchor: MfoLeanAnchor;
   readonly kernel: LeanKernelVerifier;
   readonly llm: CliLlmProvider;
-  /** Optional override for tests — inject a prebuilt MFO without extraction. */
+  readonly workspaceRoot?: string;
+  readonly anchorStore?: DiskAnchorStore;
+  readonly proofCache?: ProofCache;
+  readonly enricher?: SemanticEnricherPort;
+  /** Optional override for tests — inject a prebuilt MFO without filesystem extraction. */
   readonly resolveMfo?: (input: ExtractAnchorInput) => Promise<MathFunctionObject>;
 }
 
-const anchorStore = new Map<
-  string,
-  { readonly artifact: ReturnType<MfoLeanAnchor["emit"]>; readonly mfo: MathFunctionObject }
->();
+const defaultAnchorStore = new DiskAnchorStore();
+const defaultProofCache = new DiskProofCache();
+const activeUnitLeases = new Set<string>();
 
 function emptySoundness(): SoundnessEnvelope {
   return { grade: "Exact", havocNodes: [], explicitAssumptions: [] };
 }
 
-function placeholderMfo(input: ExtractAnchorInput): MathFunctionObject {
+function fallbackMfo(input: ExtractAnchorInput): MathFunctionObject {
   const name = input.symbol ?? `line_${input.line ?? 1}`;
   return {
     schemaVersion: "1.0",
@@ -69,53 +93,82 @@ function placeholderMfo(input: ExtractAnchorInput): MathFunctionObject {
   };
 }
 
+function resolveTargetPath(file: string, workspaceRoot?: string): string {
+  if (workspaceRoot && !file.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(file)) {
+    return resolve(workspaceRoot, file);
+  }
+  return resolve(file);
+}
+
 /**
- * Mode B step 1 — extract MFO + pin Anchor/Check under anchorId.
- * TODO: wire TreeSitterHost + GSSA lowerer + real MfoLeanAnchor.
+ * Mode B step 1 — extract MFO + emit Anchor.lean & Check.lean + persist under `.verifier/anchors/`.
  */
 export async function extractLeanAnchor(
   input: ExtractAnchorInput,
   deps: AgentToolDeps
 ): Promise<ExtractAnchorOutput> {
-  const mfo = deps.resolveMfo
-    ? await deps.resolveMfo(input)
-    : placeholderMfo(input);
+  let mfo: MathFunctionObject;
+  if (deps.resolveMfo) {
+    mfo = await deps.resolveMfo(input);
+  } else {
+    const absPath = resolveTargetPath(input.file, deps.workspaceRoot);
+    if (existsSync(absPath)) {
+      mfo = await extractMfoFromFile(absPath, {
+        symbol: input.symbol,
+        line: input.line,
+        enricher: deps.enricher ?? new HeadlessNoopEnricher(),
+      });
+    } else {
+      mfo = fallbackMfo(input);
+    }
+  }
 
   const obligations = input.obligations ?? ["frame", "contract"];
   const unit = { mfo, calleeSummaries: new Map() };
-  const artifact = deps.anchor.emit(unit, obligations);
+  const artifact = deps.anchor.emit(unit, obligations, input.formalSpec);
   const anchorId = `sha256:${artifact.anchorSha256}`;
-  anchorStore.set(anchorId, { artifact, mfo });
+
+  const store = deps.anchorStore ?? defaultAnchorStore;
+  store.save({ anchorId, artifact, mfo });
+
+  const expectedTheorems =
+    artifact.expectedTheorems && artifact.expectedTheorems.length > 0
+      ? artifact.expectedTheorems.map((t) => ({ name: t.name, signature: t.signature }))
+      : obligations.map((o) => ({
+          name: `Proof.target_${o}`,
+          signature: `-- theorem signature for obligation ${o}`,
+        }));
 
   return {
     anchorId,
     symbolId: mfo.symbolId,
-    lspEnriched: false,
+    lspEnriched: Boolean(deps.enricher && !(deps.enricher instanceof HeadlessNoopEnricher)),
     soundness: mfo.soundness,
     mfoSummary: {
       inputs: mfo.inputs.params.map((p) => p.originalName),
-      reads: mfo.frame.reads.map((r) => r.kind),
-      writes: mfo.frame.writes.map((w) => w.kind),
+      reads: mfo.frame.reads.map((r) =>
+        r.kind === "FieldRegion" ? String(r.field) : r.kind
+      ),
+      writes: mfo.frame.writes.map((w) =>
+        w.kind === "FieldRegion" ? String(w.field) : w.kind
+      ),
       loopIds: mfo.behavior.loops.map((l) => String(l.loopId)),
       clauseIds: mfo.behavior.transitions.map((t) => t.clauseId),
     },
     anchorSource: artifact.anchorSource,
-    expectedTheorems: obligations.map((o) => ({
-      name: `target_${o}`,
-      signature: `-- TODO: theorem signature for obligation ${o}`,
-    })),
+    expectedTheorems,
   };
 }
 
 /**
- * Mode B step 2 — check Proof.lean against pinned Anchor/Check.
- * TODO: restore bytes from store; lake env lean --json; #print axioms.
+ * Mode B step 2 — check candidate Proof.lean against pinned Anchor/Check using real Lean 4 kernel & #print axioms.
  */
 export async function checkLeanProof(
   input: CheckProofInput,
   deps: AgentToolDeps
 ): Promise<CheckProofOutput> {
-  const pinned = anchorStore.get(input.anchorId);
+  const store = deps.anchorStore ?? defaultAnchorStore;
+  const pinned = store.load(input.anchorId);
   if (!pinned) {
     return {
       status: "IncompleteOrRefuted",
@@ -174,28 +227,52 @@ export async function checkLeanProof(
     { isCancellationRequested: false }
   );
 
-  // Scaffold: kernel stub never typechecks → IncompleteOrRefuted
+  const hasNonSorryUnauthorized = kernel.unauthorizedAxioms.some(
+    (ax) => ax !== "sorryAx"
+  );
   const status: CheckProofOutput["status"] = kernel.typechecked
     ? kernel.triggeredMfoAssumptions.length > 0
       ? "SoundnessLimited"
-      : kernel.unauthorizedAxioms.length > 0
-        ? "PolicyRejected"
-        : "Verified"
-    : "IncompleteOrRefuted";
+      : "Verified"
+    : hasNonSorryUnauthorized
+      ? "PolicyRejected"
+      : "IncompleteOrRefuted";
+
+  const unsolvedGoals =
+    status === "IncompleteOrRefuted"
+      ? extractUnsolvedGoals(kernel.diagnostics, pinned.artifact, pinned.mfo)
+      : [];
+
+  let summaryExported = false;
+  if (status === "Verified" || status === "SoundnessLimited") {
+    const cache = deps.proofCache ?? defaultProofCache;
+    const checkSha = createHash("sha256")
+      .update(pinned.artifact.checkHarnessSource)
+      .digest("hex");
+    const cacheKey = buildCacheKey(pinned.artifact.anchorSha256, checkSha);
+    await cache.set({
+      cacheKey,
+      status,
+      proofSource: input.proofSource,
+      axiomsUsed: kernel.axiomsUsed,
+      storedAtIso: new Date().toISOString(),
+    });
+    summaryExported = true;
+  }
 
   return {
     status,
     anchorId: input.anchorId,
     cacheHit: false,
     kernel,
-    unsolvedGoals: [],
-    summaryExported: false,
+    unsolvedGoals,
+    summaryExported,
   };
 }
 
 /**
- * Mode A — one-shot verify with recursion-guarded CLI-LLM repair loop.
- * TODO: full repair loop, ProofCache, single-flight lease.
+ * Mode A — one-shot verification with ProofCache, recursion guard, single-flight lease,
+ * and bounded Lean-diagnostic repair loop.
  */
 export async function verifyUnit(
   input: VerifyUnitInput,
@@ -227,19 +304,126 @@ export async function verifyUnit(
     };
   }
 
-  const extracted = await extractLeanAnchor(input, deps);
-  const synth = await deps.llm.invoke(
-    `TODO verify_unit prompt for ${input.file}`,
-    { isCancellationRequested: false }
-  );
-  const checked = await checkLeanProof(
-    { anchorId: extracted.anchorId, proofSource: synth.leanModuleSource },
-    deps
-  );
+  const leaseKey = `${resolveTargetPath(input.file, deps.workspaceRoot)}::${input.symbol ?? input.line ?? ""}`;
+  if (activeUnitLeases.has(leaseKey)) {
+    return {
+      status: "PolicyRejected",
+      anchorId: "",
+      cacheHit: false,
+      kernel: {
+        typechecked: false,
+        diagnostics: [
+          {
+            file: "Check.lean",
+            line: 1,
+            column: 1,
+            severity: "error",
+            message: `Concurrent verify_unit already active for ${leaseKey}`,
+          },
+        ],
+        axiomsUsed: [],
+        unauthorizedAxioms: ["ERR_CONCURRENT_LEASE"],
+        triggeredMfoAssumptions: [],
+      },
+      unsolvedGoals: [],
+      summaryExported: false,
+      roundsUsed: 0,
+    };
+  }
 
-  return {
-    ...checked,
-    roundsUsed: 1,
-    synthesizedProofSource: synth.leanModuleSource,
-  };
+  activeUnitLeases.add(leaseKey);
+  try {
+    const extracted = await extractLeanAnchor(input, deps);
+    const store = deps.anchorStore ?? defaultAnchorStore;
+    const pinned = store.load(extracted.anchorId);
+    if (!pinned) {
+      throw new Error(`Internal error: failed to load freshly anchored ${extracted.anchorId}`);
+    }
+
+    // Check ProofCache before invoking CLI LLM
+    const cache = deps.proofCache ?? defaultProofCache;
+    const checkSha = createHash("sha256")
+      .update(pinned.artifact.checkHarnessSource)
+      .digest("hex");
+    const cacheKey = buildCacheKey(pinned.artifact.anchorSha256, checkSha);
+    const cached = await cache.get(cacheKey);
+    if (cached && (cached.status === "Verified" || cached.status === "SoundnessLimited")) {
+      return {
+        status: cached.status,
+        anchorId: extracted.anchorId,
+        cacheHit: true,
+        kernel: {
+          typechecked: true,
+          diagnostics: [],
+          axiomsUsed: cached.axiomsUsed ?? [],
+          unauthorizedAxioms: [],
+          triggeredMfoAssumptions: [],
+        },
+        unsolvedGoals: [],
+        summaryExported: true,
+        roundsUsed: 0,
+        synthesizedProofSource: cached.proofSource,
+      };
+    }
+
+    const maxRounds = Math.max(1, Math.min(input.maxRepairRounds ?? 3, 6));
+    let prompt = buildInitialProofPrompt(pinned.artifact, input.spec);
+    let lastChecked: CheckProofOutput | undefined;
+    let lastProof = "";
+
+    for (let round = 1; round <= maxRounds; round++) {
+      const synth = await deps.llm.invoke(prompt, { isCancellationRequested: false });
+      lastProof = synth.leanModuleSource;
+      const checked = await checkLeanProof(
+        { anchorId: extracted.anchorId, proofSource: lastProof },
+        deps
+      );
+      lastChecked = checked;
+
+      if (checked.status === "Verified" || checked.status === "SoundnessLimited") {
+        return {
+          ...checked,
+          roundsUsed: round,
+          synthesizedProofSource: lastProof,
+        };
+      }
+
+      if (checked.status === "PolicyRejected") {
+        return {
+          ...checked,
+          roundsUsed: round,
+          synthesizedProofSource: lastProof,
+        };
+      }
+
+      prompt = buildRepairProofPrompt(
+        pinned.artifact,
+        lastProof,
+        checked.kernel,
+        round,
+        maxRounds
+      );
+    }
+
+    return {
+      ...(lastChecked ?? {
+        status: "IncompleteOrRefuted" as const,
+        anchorId: extracted.anchorId,
+        cacheHit: false,
+        kernel: {
+          typechecked: false,
+          diagnostics: [],
+          axiomsUsed: [],
+          unauthorizedAxioms: [],
+          triggeredMfoAssumptions: [],
+        },
+        unsolvedGoals: [],
+        summaryExported: false,
+      }),
+      roundsUsed: maxRounds,
+      synthesizedProofSource: lastProof,
+    };
+  } finally {
+    activeUnitLeases.delete(leaseKey);
+  }
 }

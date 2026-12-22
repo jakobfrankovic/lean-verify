@@ -3,35 +3,39 @@
  * lean-verify / verifier CLI entry.
  *
  * Subcommands:
- *   lean-verify anchor <file> --symbol … --json
- *   lean-verify check  --anchor-id sha256:… --proof-stdin --json
- *   lean-verify verify <file> --symbol … --json
- *   lean-verify mcp [--workspace <dir>]
+ *   lean-verify anchor <file> [--symbol NAME] [--line N] [--obligation KIND]... [--formal-spec-pre ...] [--formal-spec-post ...] [--json]
+ *   lean-verify check  --anchor-id sha256:<hex> (--proof-stdin | --proof-file PATH) [--json]
+ *   lean-verify verify <file> [--symbol NAME] [--line N] [--spec TEXT] [--provider KIND] [--model SLUG] [--max-rounds N] [--json]
+ *   lean-verify mcp [--workspace DIR]
  *
  * Exit codes: 0 Verified | 2 SoundnessLimited | 10 IncompleteOrRefuted
  *             | 11 InputOrExtractionError | 12 SecurityOrPolicyViolation
  */
 
 import {
-  StubCliLlmProvider,
-  StubLeanKernelVerifier,
-  StubMfoLeanAnchor,
+  DiskAnchorStore,
+  DiskProofCache,
+  ExitCode,
+  RealCliLlmProvider,
+  RealLeanKernelVerifier,
+  RealMfoLeanAnchor,
   checkLeanProof,
   exitCodeForStatus,
   extractLeanAnchor,
   verifyUnit,
-  ExitCode,
   type AgentToolDeps,
+  type CliProviderKind,
   type ObligationKind,
 } from "@lean-verify/core";
 import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { runMcpServer } from "./mcpServer.js";
 
 function usage(): never {
   process.stderr.write(`Usage:
-  lean-verify anchor <file> [--symbol NAME] [--line N] [--obligation KIND]... [--json]
-  lean-verify check --anchor-id sha256:<hex> (--proof-stdin | --proof-file PATH) [--json]
-  lean-verify verify <file> [--symbol NAME] [--line N] [--spec TEXT] [--json]
+  lean-verify anchor <file> [--symbol NAME] [--line N] [--obligation KIND]... [--formal-spec-pre EXPR] [--formal-spec-post EXPR] [--workspace DIR] [--json]
+  lean-verify check --anchor-id sha256:<hex> (--proof-stdin | --proof-file PATH) [--workspace DIR] [--json]
+  lean-verify verify <file> [--symbol NAME] [--line N] [--spec TEXT] [--obligation KIND]... [--provider KIND] [--model SLUG] [--max-rounds N] [--workspace DIR] [--json]
   lean-verify mcp [--workspace DIR]
 
 Exit codes:
@@ -44,11 +48,27 @@ Exit codes:
   process.exit(ExitCode.InputOrExtractionError);
 }
 
-function defaultDeps(): AgentToolDeps {
+function buildDeps(options: {
+  workspaceRoot: string;
+  provider?: CliProviderKind;
+  modelOverride?: string;
+}): AgentToolDeps {
+  const provider: CliProviderKind =
+    options.provider ??
+    ((process.env.VERIFIER_LLM_PROVIDER as CliProviderKind | undefined) || "cursor-agent");
+  const modelOverride = options.modelOverride ?? process.env.VERIFIER_LLM_MODEL ?? undefined;
+
   return {
-    anchor: new StubMfoLeanAnchor(),
-    kernel: new StubLeanKernelVerifier(),
-    llm: new StubCliLlmProvider({ provider: "llm", timeoutMs: 60_000 }),
+    anchor: new RealMfoLeanAnchor(),
+    kernel: new RealLeanKernelVerifier(),
+    llm: new RealCliLlmProvider({
+      provider,
+      modelOverride: modelOverride?.trim() ? modelOverride.trim() : undefined,
+      timeoutMs: Number(process.env.VERIFIER_LLM_TIMEOUT_MS ?? "60000"),
+    }),
+    workspaceRoot: options.workspaceRoot,
+    anchorStore: new DiskAnchorStore(join(options.workspaceRoot, ".verifier", "anchors")),
+    proofCache: new DiskProofCache(join(options.workspaceRoot, ".verifier", "cache")),
   };
 }
 
@@ -90,14 +110,19 @@ async function main(argv: string[]): Promise<void> {
   const cmd = args[0];
   if (!cmd || cmd === "-h" || cmd === "--help") usage();
 
+  const workspaceRoot = resolve(parseFlag(args, "--workspace") ?? process.cwd());
+
   if (cmd === "mcp") {
-    const workspace = parseFlag(args, "--workspace");
-    await runMcpServer(workspace);
+    await runMcpServer(workspaceRoot);
     return;
   }
 
   const json = hasFlag(args, "--json");
-  const deps = defaultDeps();
+  const deps = buildDeps({
+    workspaceRoot,
+    provider: parseFlag(args, "--provider") as CliProviderKind | undefined,
+    modelOverride: parseFlag(args, "--model"),
+  });
 
   try {
     if (cmd === "anchor") {
@@ -107,6 +132,9 @@ async function main(argv: string[]): Promise<void> {
         process.exit(ExitCode.InputOrExtractionError);
       }
       const obligations = parseRepeat(args, "--obligation") as ObligationKind[];
+      const pre = parseFlag(args, "--formal-spec-pre");
+      const post = parseFlag(args, "--formal-spec-post");
+      const formalSpec = post ? { pre, post } : undefined;
       const result = await extractLeanAnchor(
         {
           file,
@@ -115,12 +143,12 @@ async function main(argv: string[]): Promise<void> {
             ? Number(parseFlag(args, "--line"))
             : undefined,
           obligations: obligations.length > 0 ? obligations : undefined,
+          formalSpec,
         },
         deps
       );
       if (json) emitJson(result);
       else process.stdout.write(`${result.anchorId}\n`);
-      // Scaffold extract succeeds structurally → not a kernel Verified
       process.exit(0);
     }
 
@@ -153,6 +181,10 @@ async function main(argv: string[]): Promise<void> {
         process.stderr.write("verify: missing <file>\n");
         process.exit(ExitCode.InputOrExtractionError);
       }
+      const obligations = parseRepeat(args, "--obligation") as ObligationKind[];
+      const pre = parseFlag(args, "--formal-spec-pre");
+      const post = parseFlag(args, "--formal-spec-post");
+      const formalSpec = post ? { pre, post } : undefined;
       const result = await verifyUnit(
         {
           file,
@@ -161,6 +193,11 @@ async function main(argv: string[]): Promise<void> {
             ? Number(parseFlag(args, "--line"))
             : undefined,
           spec: parseFlag(args, "--spec"),
+          formalSpec,
+          obligations: obligations.length > 0 ? obligations : undefined,
+          maxRepairRounds: parseFlag(args, "--max-rounds")
+            ? Number(parseFlag(args, "--max-rounds"))
+            : undefined,
         },
         deps
       );

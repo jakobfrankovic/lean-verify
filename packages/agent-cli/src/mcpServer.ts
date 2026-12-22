@@ -1,5 +1,5 @@
 /**
- * JSON-RPC 2.0 stdio MCP server stub.
+ * JSON-RPC 2.0 stdio MCP server wired to real @lean-verify/core engine.
  * Spec: local-agent-tool-architecture.md §3.1
  *
  * Tools: extract_lean_anchor | check_lean_proof | verify_unit
@@ -7,14 +7,18 @@
  */
 
 import {
-  StubCliLlmProvider,
-  StubLeanKernelVerifier,
-  StubMfoLeanAnchor,
+  DiskAnchorStore,
+  DiskProofCache,
+  RealCliLlmProvider,
+  RealLeanKernelVerifier,
+  RealMfoLeanAnchor,
   checkLeanProof,
   extractLeanAnchor,
   verifyUnit,
   type AgentToolDeps,
+  type CliProviderKind,
 } from "@lean-verify/core";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 export const MCP_TOOL_DEFINITIONS = [
@@ -49,7 +53,7 @@ export const MCP_TOOL_DEFINITIONS = [
   {
     name: "check_lean_proof",
     description:
-      "Check a candidate Proof.lean against a pinned anchorId using the trusted Check.lean harness, Lean 4 kernel, and #print axioms audit.",
+      "Check a candidate Proof.lean against a pinned anchorId using the trusted Check.lean harness, Lean 4 kernel, and #print axioms audit. Returns Verified/SoundnessLimited or structured unsolved ⊢ tactic goals mapped back to source lines.",
     annotations: {
       readOnlyHint: true,
       idempotentHint: true,
@@ -91,11 +95,21 @@ export const MCP_TOOL_DEFINITIONS = [
   },
 ] as const;
 
-function defaultDeps(): AgentToolDeps {
+export function createMcpDeps(workspaceRoot: string): AgentToolDeps {
+  const provider: CliProviderKind =
+    (process.env.VERIFIER_LLM_PROVIDER as CliProviderKind | undefined) || "cursor-agent";
+  const modelOverride = process.env.VERIFIER_LLM_MODEL?.trim() || undefined;
   return {
-    anchor: new StubMfoLeanAnchor(),
-    kernel: new StubLeanKernelVerifier(),
-    llm: new StubCliLlmProvider({ provider: "llm", timeoutMs: 60_000 }),
+    anchor: new RealMfoLeanAnchor(),
+    kernel: new RealLeanKernelVerifier(),
+    llm: new RealCliLlmProvider({
+      provider,
+      modelOverride,
+      timeoutMs: Number(process.env.VERIFIER_LLM_TIMEOUT_MS ?? "60000"),
+    }),
+    workspaceRoot,
+    anchorStore: new DiskAnchorStore(join(workspaceRoot, ".verifier", "anchors")),
+    proofCache: new DiskProofCache(join(workspaceRoot, ".verifier", "cache")),
   };
 }
 
@@ -107,7 +121,7 @@ function logErr(msg: string): void {
   process.stderr.write(`[lean-verify mcp] ${msg}\n`);
 }
 
-async function dispatchTool(
+export async function dispatchMcpTool(
   name: string,
   args: Record<string, unknown>,
   deps: AgentToolDeps
@@ -139,6 +153,7 @@ async function dispatchTool(
           symbol: args.symbol !== undefined ? String(args.symbol) : undefined,
           line: args.line !== undefined ? Number(args.line) : undefined,
           spec: args.spec !== undefined ? String(args.spec) : undefined,
+          formalSpec: args.formalSpec as never,
           obligations: args.obligations as never,
           maxRepairRounds:
             args.maxRepairRounds !== undefined ? Number(args.maxRepairRounds) : undefined,
@@ -150,10 +165,10 @@ async function dispatchTool(
   }
 }
 
-/** Minimal line-delimited JSON-RPC stub (not full MCP framing). */
 export async function runMcpServer(workspace?: string): Promise<void> {
-  logErr(`starting stub MCP (workspace=${workspace ?? process.cwd()})`);
-  const deps = defaultDeps();
+  const workspaceRoot = resolve(workspace ?? process.cwd());
+  logErr(`starting MCP server (workspace=${workspaceRoot})`);
+  const deps = createMcpDeps(workspaceRoot);
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 
   for await (const line of rl) {
@@ -167,6 +182,11 @@ export async function runMcpServer(workspace?: string): Promise<void> {
       continue;
     }
 
+    // JSON-RPC notifications have no id
+    if (req.method === "notifications/initialized") {
+      continue;
+    }
+
     const id = req.id ?? null;
     try {
       if (req.method === "tools/list" || req.method === "list_tools") {
@@ -176,7 +196,7 @@ export async function runMcpServer(workspace?: string): Promise<void> {
       if (req.method === "tools/call" || req.method === "call_tool") {
         const name = String(req.params?.name ?? "");
         const args = (req.params?.arguments ?? {}) as Record<string, unknown>;
-        const result = await dispatchTool(name, args, deps);
+        const result = await dispatchMcpTool(name, args, deps);
         writeJsonRpc({
           jsonrpc: "2.0",
           id,
@@ -190,10 +210,14 @@ export async function runMcpServer(workspace?: string): Promise<void> {
           id,
           result: {
             protocolVersion: "2024-11-05",
-            serverInfo: { name: "lean-verify", version: "0.1.0" },
+            serverInfo: { name: "lean-verify", version: "0.2.0" },
             capabilities: { tools: {} },
           },
         });
+        continue;
+      }
+      if (req.method === "ping") {
+        writeJsonRpc({ jsonrpc: "2.0", id, result: {} });
         continue;
       }
       writeJsonRpc({

@@ -3,7 +3,15 @@
  * Spec: Project docs/mathematical-function-model.md §4.3
  */
 
-import type { EffectChannel, HavocReason, MathSort, NodeId, SourceSpan, SymbolId } from "./mathIr.js";
+import type {
+  ArithmeticProfile,
+  EffectChannel,
+  HavocReason,
+  MathSort,
+  NodeId,
+  SourceSpan,
+  SymbolId,
+} from "./mathIr.js";
 
 export type CoreBinOp =
   | "add"
@@ -62,6 +70,19 @@ export type CoreExpr =
       readonly typeId: SymbolId;
       readonly fields: Readonly<Record<string, CoreExpr>>;
       readonly sort: MathSort;
+    }
+  | {
+      readonly kind: "Ite";
+      readonly cond: CoreExpr;
+      readonly thenExpr: CoreExpr;
+      readonly elseExpr: CoreExpr;
+      readonly sort: MathSort;
+    }
+  | {
+      readonly kind: "CallExpr";
+      readonly callee: SymbolId;
+      readonly args: readonly CoreExpr[];
+      readonly sort: MathSort;
     };
 
 export type CoreStmt =
@@ -100,6 +121,13 @@ export type CoreStmt =
       readonly id: NodeId;
       readonly span: SourceSpan;
       readonly kind: "Loop";
+      readonly loopKind?: "while" | "forOf" | "for";
+      readonly cond?: CoreExpr;
+      readonly iterVar?: string;
+      readonly iterSeq?: CoreExpr;
+      readonly iterElemSort?: MathSort;
+      readonly init?: readonly CoreStmt[];
+      readonly update?: readonly CoreStmt[];
       readonly body: readonly CoreStmt[];
     }
   | { readonly id: NodeId; readonly span: SourceSpan; readonly kind: "Break" }
@@ -145,11 +173,28 @@ export type CoreStmt =
       readonly mayRaise: boolean;
     };
 
+export interface CoreParam {
+  readonly name: string;
+  readonly sort: MathSort;
+}
+
+export interface CoreFieldDecl {
+  readonly name: string;
+  readonly sort: MathSort;
+  readonly isReadonly?: boolean;
+}
+
 /** A callable unit lowered to CoreIR before GSSA/MFO math lowering. */
 export interface CoreCallableUnit {
   readonly symbolId: SymbolId;
   readonly displayName: string;
   readonly languageId: string;
   readonly span: SourceSpan;
+  readonly receiver?: CoreParam;
+  readonly params?: readonly CoreParam[];
+  readonly returnSort?: MathSort;
+  readonly arithmeticProfile?: ArithmeticProfile;
+  readonly classFields?: readonly CoreFieldDecl[];
+  readonly explicitAssumptions?: readonly string[];
   readonly body: readonly CoreStmt[];
 }

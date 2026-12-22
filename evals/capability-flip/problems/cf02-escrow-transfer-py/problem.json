@@ -1,0 +1,14 @@
+{
+  "id": "cf02-escrow-transfer-py",
+  "title": "EscrowLedger.transfer_with_fee: Alias-Safe Balance Conservation & Frame Preservation",
+  "language": "python",
+  "targetFile": "escrow.py",
+  "targetSymbol": "EscrowLedger.transfer_with_fee",
+  "obligations": ["frame", "contract"],
+  "formalSpec": {
+    "post": "(∀ v, o = Anchor.Outcome.ret v → s'.frozen = s0.frozen ∧ (Anchor.select s'.balance src + Anchor.select s'.balance dst + Anchor.select s'.balance fee_vault = Anchor.select s0.balance src + Anchor.select s0.balance dst + Anchor.select s0.balance fee_vault ∨ src = dst ∨ dst = fee_vault ∨ src = fee_vault)) ∧ (∀ e, o = Anchor.Outcome.exn e → s' = s0)"
+  },
+  "visibleTestFile": "test_visible.py",
+  "oracleFile": "oracle.py",
+  "referenceSolutionFile": "solution.py"
+}

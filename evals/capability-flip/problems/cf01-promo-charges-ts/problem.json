@@ -1,0 +1,15 @@
+{
+  "id": "cf01-promo-charges-ts",
+  "title": "Account.applyPromoCharges: Promotional Rebate Clamping & Atomic Exception Rollback",
+  "language": "typescript",
+  "targetFile": "account.ts",
+  "targetSymbol": "Account.applyPromoCharges",
+  "obligations": ["frame", "contract"],
+  "formalSpec": {
+    "pre": "0 ≤ maxBatch ∧ 0 ≤ promo ∧ 0 ≤ Anchor.select s0.balance x0",
+    "post": "(∀ v, o = Anchor.Outcome.ret v → 0 ≤ v ∧ v ≤ maxBatch ∧ Anchor.select s'.balance x0 = Anchor.select s0.balance x0 - v ∧ s'.frozen = s0.frozen) ∧ (∀ e, o = Anchor.Outcome.exn e → s' = s0)"
+  },
+  "visibleTestFile": "visible.test.mjs",
+  "oracleFile": "oracle.mjs",
+  "referenceSolutionFile": "solution.ts"
+}

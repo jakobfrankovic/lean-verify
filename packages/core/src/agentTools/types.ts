@@ -60,6 +60,7 @@ export interface CheckProofOutput {
 
 export interface VerifyUnitInput extends UnitSelector {
   readonly spec?: string;
+  readonly formalSpec?: { readonly pre?: string; readonly post: string };
   readonly obligations?: readonly ObligationKind[];
   readonly maxRepairRounds?: number;
 }
