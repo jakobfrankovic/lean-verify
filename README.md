@@ -93,6 +93,8 @@ pnpm --filter @lean-verify/agent-cli exec lean-verify mcp
 
 - [ ] Keep the Lean statement, accepted proof, and plain-language description of what was proved fixed. Save the original `--wanted` text and its JEV score as a baseline.
 - [ ] Let the user revise individual words or sentences in `--wanted` and rescore each draft against the same proved description. Show the wording changes and score side by side.
+- [ ] Add an optional AI agent that edits a working copy of `--wanted` one word or phrase at a time. After each edit, rerun JEV and keep the draft only if the score improves and the edit preserves the original requirements. Show each edit and its score change. Stop when the target score is reached, progress stalls, or the edit budget runs out.
+- [ ] Let the user compare the best draft with the original and approve or reject it. Leave the original untouched until approval. If a higher score requires dropping a requirement, report the mismatch instead.
 - [ ] Measure how much the wording changes and ask the user whether each revision still captures their original intent. Flag cases where the score rises because a requirement disappeared.
 
 For example, if “read CSV files with quoted commas” becomes “read CSV files,” a higher score could hide a missing requirement. Keep the original requirement visible so the user can decide whether the code or specification needs to change.
