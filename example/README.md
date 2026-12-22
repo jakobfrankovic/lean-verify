@@ -28,7 +28,7 @@ node packages/agent-cli/dist/cliMain.js verify example/add.ts --symbol add --mod
 node packages/agent-cli/dist/cliMain.js verify example/add.ts --symbol add --mode human --wanted "Return the sum of the two input integers."
 ```
 
-**auto** changes the code, proves again, and compares until the match is close or a stop condition hits:
+**auto** checks candidate rewrites against one locked contract and writes only a verified candidate:
 
 ```bash
 node packages/agent-cli/dist/cliMain.js verify example/add.ts --symbol add --mode auto --wanted "Return the sum of the two input integers." --auto-retries 3

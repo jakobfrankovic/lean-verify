@@ -78,7 +78,7 @@ export const MCP_TOOL_DEFINITIONS = [
     description:
       "One-shot verification of a function or method via MFO -> CLI-LLM -> Lean 4 repair loop (blocked inside nested synthesis subprocesses). Modes: current (default), human, auto. A JEV score is never a Verified result.",
     annotations: {
-      readOnlyHint: true,
+      readOnlyHint: false,
       idempotentHint: false,
       openWorldHint: false,
     },
@@ -89,7 +89,12 @@ export const MCP_TOOL_DEFINITIONS = [
         file: { type: "string" },
         symbol: { type: "string" },
         line: { type: "integer", minimum: 1 },
-        spec: { type: "string" },
+        spec: { type: "string", description: "Proof hint only" },
+        formalSpec: {
+          type: "object",
+          required: ["post"],
+          properties: { pre: { type: "string" }, post: { type: "string" } },
+        },
         obligations: {
           type: "array",
           items: { enum: ["frame", "noUnhandledExn", "termination", "contract"] },

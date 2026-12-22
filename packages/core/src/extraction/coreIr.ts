@@ -186,6 +186,7 @@ export interface CoreFieldDecl {
 
 /** A callable unit lowered to CoreIR before GSSA/MFO math lowering. */
 export interface CoreCallableUnit {
+  readonly textScanner?: import("./textScanner.js").TextScanner;
   readonly symbolId: SymbolId;
   readonly displayName: string;
   readonly languageId: string;

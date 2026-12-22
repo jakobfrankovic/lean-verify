@@ -141,7 +141,7 @@ export interface InductiveLoopRelation {
 }
 
 export interface SoundnessEnvelope {
-  readonly grade: "Exact" | "SoundOverApprox" | "PartialAssumed";
+  readonly grade: "Exact" | "SoundOverApprox" | "PartialAssumed" | "Unsupported";
   readonly havocNodes: readonly {
     readonly nodeId: NodeId;
     readonly reason: HavocReason;
@@ -151,6 +151,7 @@ export interface SoundnessEnvelope {
 }
 
 export interface MathFunctionObject {
+  readonly textScanner?: import("./textScanner.js").TextScanner;
   readonly schemaVersion: "1.0";
   readonly symbolId: SymbolId;
   readonly displayName: string;

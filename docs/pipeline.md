@@ -38,7 +38,7 @@ CLI exit codes: `0` Verified · `2` SoundnessLimited · `10` IncompleteOrRefuted
 
 After a kernel accept, the proved description is always shown and is derived from `Check.lean` plus the axiom audit.
 
-Modes: `--mode current|human|auto` / `verifier.mode` (default `current`). Wanted behavior: `--wanted` / `verifier.wantedBehavior`. Auto-loop stops on proof failure, no match improvement, or `--auto-retries` / `verifier.autoLoop.maxRetries`.
+Modes: `--mode current|human|auto` / `verifier.mode` (default `current`). Wanted behavior: `--wanted` / `verifier.wantedBehavior`. With wanted text, human and auto first establish current behavior, then check an independent contract. A trusted formal postcondition overrides translation. Otherwise the agent supplies a restricted integer expression and the verifier constructs the Lean postcondition. The contract is fixed across all attempts. Only a verified candidate can replace the original. The retry budget is `--auto-retries` / `verifier.autoLoop.maxRetries`.
 
 Optional JEV match (default off): `--jev` / `verifier.jev.enabled`. When on, JEV scores whether the proved description matches the wanted description. The score never changes `Verified` / `SoundnessLimited`. When JEV is off, both descriptions are still shown and JEV is not called.
 

@@ -10,9 +10,9 @@ export const DEFAULT_AUTO_MAX_RETRIES = 3;
 export const DEFAULT_LOCAL_MATCH_THRESHOLD = 0.6;
 
 export type AutoLoopStopReason =
-  | "matchClose"
+  | "contractProved"
   | "proofFailed"
-  | "matchDidNotImprove"
+  | "unchanged"
   | "retryLimit"
   | "wantedMissing"
   | "rewriteFailed";
@@ -48,6 +48,12 @@ export interface ProofModeOutcome {
   readonly awaitingUserDecision: boolean;
   readonly fallbackToCurrent: boolean;
   readonly message?: string;
+  readonly wantedContract?: {
+    readonly origin: "generated" | "provided";
+    readonly pre?: string;
+    readonly post: string;
+    readonly status: import("../agentTools/types.js").CheckProofOutput["status"];
+  };
   readonly comparison?: BehaviorComparison;
   readonly autoLoop?: AutoLoopTrace;
 }
