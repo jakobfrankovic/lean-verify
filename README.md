@@ -89,6 +89,14 @@ pnpm --filter @lean-verify/agent-cli exec lean-verify mcp
 | VS Code `package.json` commands + `languageModelTools` | CodeLens, diagnostics, IPC bridge, installer |
 | Tier 1–3 fixture folders + passing smoke / `.todo` tests | Full catalog gates; differential eval harness |
 
+### TODO — How much would JEV change the way we describe what we want?
+
+- [ ] Keep the Lean statement, accepted proof, and plain-language description of what was proved fixed. Save the original `--wanted` text and its JEV score as a baseline.
+- [ ] Let the user revise individual words or sentences in `--wanted` and rescore each draft against the same proved description. Show the wording changes and score side by side.
+- [ ] Measure how much the wording changes and ask the user whether each revision still captures their original intent. Flag cases where the score rises because a requirement disappeared.
+
+For example, if “read CSV files with quoted commas” becomes “read CSV files,” a higher score could hide a missing requirement. Keep the original requirement visible so the user can decide whether the code or specification needs to change.
+
 ## Specs
 
 Project Concept docs (authoritative; summarized in-repo):
